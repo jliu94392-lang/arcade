@@ -130,9 +130,69 @@ function drawText(ctx, str, x, y, sc, col, align, outCol = 0){
   for (let i = 0; i < _tpx.length; i += 2) ctx.fillRect(_tpx[i], _tpx[i + 1], sc, sc);
 }
 
+// ---------- 中文点阵 ----------
+// 5x7 字库只有 ASCII, 中文走另一条路: 系统字体 fillText → alpha 二值化,
+// 得到硬边像素字, 再按 sc 放大, 观感和旁边的英文字是同一套。
+const CJK_SIZE = 22;
+const CJK_FONT = CJK_SIZE + 'px "Microsoft YaHei","PingFang SC","Hiragino Sans GB","Heiti SC","Noto Sans CJK SC",sans-serif';
+const _cjkCache = new Map();
+function cjkBitmap(ch){
+  let b = _cjkCache.get(ch);
+  if (b) return b;
+  const S = CJK_SIZE + 2;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const g = c.getContext('2d');
+  g.font = CJK_FONT;
+  g.textBaseline = 'top';
+  g.textAlign = 'center';
+  g.fillStyle = '#fff';
+  g.fillText(ch, S / 2, 0);
+  const d = g.getImageData(0, 0, S, S).data;
+  const rows = [];
+  for (let y = 0; y < S; y++){
+    const line = [];
+    let any = false;
+    for (let x = 0; x < S; x++){
+      const on = d[(y * S + x) * 4 + 3] > 96;
+      line.push(on);
+      if (on) any = true;
+    }
+    rows.push(any ? line : null);
+  }
+  b = { w: S, rows };
+  _cjkCache.set(ch, b);
+  return b;
+}
+function drawCJK(str, x, y, sc, col){
+  let cur = x;
+  oc.fillStyle = PAL[col];
+  for (const ch of String(str)){
+    if (ch === ' '){ cur += 8 * sc; continue; }
+    const b = cjkBitmap(ch);
+    for (let r = 0; r < b.rows.length; r++){
+      const line = b.rows[r];
+      if (!line) continue;
+      for (let c = 0; c < line.length; c++)
+        if (line[c]) oc.fillRect(cur + c * sc, y + r * sc, sc, sc);
+    }
+    cur += b.w * sc;
+  }
+  return cur;
+}
+function cjkWidth(str, sc){
+  let w = 0;
+  for (const ch of String(str)) w += (ch === ' ' ? 8 : CJK_SIZE + 2) * sc;
+  return w;
+}
+
 // ---------- 街机游戏选单 ----------
 // 选单面板占位: 隧道画到这里会被遮住, 面板才像浮在腔体前面
 const MENU_PANEL = { x: 68, y: 120, w: OX - 136, h: 210 };
+// 主菜单语言切换: 右上角两格胶囊
+const LANG_BTN = { x: 384, y: 82, w: 78, h: 26 };
+const LANG_HALF = 39;
+const ZH_NAME = { tank: '坦克大战', snake: '贪吃蛇', poker: '德州扑克' };
 // 屏幕内壁 + 方框隧道: 让菜单看起来嵌在一段朝里收的腔体里
 function drawMenuDepth(){
   const bands = [['#26334a', 3], ['#1a2331', 4], ['#101722', 5], ['#080c13', 8]];
@@ -213,7 +273,12 @@ function drawArcadeMenu(){
   drawMenuDepth();
   const blink = Math.floor(ARCADE.t * 3) % 2 === 0;
   drawText(oc, 'ARCADE', 0, 52, 4, 10, 'center');
-  drawText(oc, 'GAME  SELECT', 0, 94, 2, 2, 'center');
+  if (ARCADE.lang === 'zh'){
+    const w = cjkWidth('选择游戏', 1);
+    drawCJK('选择游戏', Math.floor((OX - w) / 2), 88, 1, 2);
+  } else {
+    drawText(oc, 'GAME  SELECT', 0, 94, 2, 2, 'center');
+  }
   // 分节标题: 两侧引导线, 靠文字一端最亮, 向外逐段隐去
   const segA = [0.18, 0.34, 0.52, 0.70, 0.86, 1];
   for (let k = 0; k < 6; k++){
@@ -289,12 +354,19 @@ function drawArcadeMenu(){
     drawText(oc, (i + 1 < 10 ? '0' : '') + (i + 1), 84, y + 8, 2, on ? 3 : 1, 'left');
     // 图标
     drawArcadeIcon(g.id, 114, y + 2, on);
-    drawText(oc, g.name, 154, y, 3, on ? 10 : 2, 'left');
-    drawText(oc, g.tag, 156, y + 24, 2, on ? 3 : 2, 'left');
+    const zh = ARCADE.lang === 'zh' ? ZH_NAME[g.id] : null;
+    if (zh){
+      drawCJK(zh, 154, y + 1, 1, on ? 10 : 2);
+      drawText(oc, g.tag, 156, y + 27, 2, on ? 3 : 2, 'left');
+    } else {
+      drawText(oc, g.name, 154, y, 3, on ? 10 : 2, 'left');
+      drawText(oc, g.tag, 156, y + 24, 2, on ? 3 : 2, 'left');
+    }
     if (on && blink) drawText(oc, '>', 46, y + 6, 3, 10, 'left');
   }
   drawText(oc, 'UP/DOWN + ENTER', 0, 340, 2, 2, 'center');
   drawText(oc, '1 CREDIT  -  FREE PLAY', 0, 360, 2, 2, 'center');
+  drawLangSwitch();
   // 底部滚动字: 压在一条实一点的 LCD 信息栏上, 与上方选单分层
   const barY = 382, barH = OY - barY;
   oc.fillStyle = 'rgba(6,10,16,.86)'; oc.fillRect(0, barY, OX, barH);
@@ -331,6 +403,35 @@ function drawArcadeMenu(){
   gR.addColorStop(0, 'rgba(6,10,16,0)');
   gR.addColorStop(1, 'rgba(6,10,16,.95)');
   oc.fillStyle = gR; oc.fillRect(OX - FW, barY + 1, FW, barH - 1);
+}
+
+// 语言切换胶囊: 左"中" 右"EN", 当前语言亮底, 另一格留空
+function drawLangSwitch(){
+  const b = LANG_BTN, zhOn = ARCADE.lang === 'zh';
+  oc.fillStyle = 'rgba(8,14,22,.78)';
+  oc.fillRect(b.x, b.y, b.w, b.h);
+  oc.save(); oc.translate(0.5, 0.5);
+  oc.strokeStyle = 'rgba(120,152,196,.34)'; oc.lineWidth = 1;
+  oc.strokeRect(b.x, b.y, b.w - 1, b.h - 1);
+  oc.restore();
+  if (zhOn){
+    oc.fillStyle = 'rgba(40,80,232,.30)';
+    oc.fillRect(b.x + 1, b.y + 1, LANG_HALF - 1, b.h - 2);
+  } else {
+    oc.fillStyle = 'rgba(40,80,232,.30)';
+    oc.fillRect(b.x + LANG_HALF, b.y + 1, LANG_HALF - 1, b.h - 2);
+  }
+  drawCJK('中', b.x + 8, b.y + 1, 1, zhOn ? 4 : 1);
+  oc.fillStyle = 'rgba(120,152,196,.26)';
+  oc.fillRect(b.x + LANG_HALF, b.y + 4, 1, b.h - 8);
+  drawText(oc, 'EN', b.x + LANG_HALF + 11, b.y + 7, 2, zhOn ? 1 : 4, 'left');
+}
+
+// 点在小胶囊的哪一格: 'zh' / 'en' / null
+function langHitTest(px, py){
+  const b = LANG_BTN;
+  if (px < b.x || px > b.x + b.w || py < b.y || py > b.y + b.h) return null;
+  return px < b.x + LANG_HALF ? 'zh' : 'en';
 }
 
 // 选单里的小图标: 32x32
@@ -424,6 +525,11 @@ const ARCADE = {
   cur: null,         // 当前运行的游戏
   idx: 0,            // 选单选中项
   t: 0,              // 选单动画时钟
+  lang: 'zh',        // 主菜单语言: 'zh' | 'en'
+  setLang(l){
+    this.lang = l === 'en' ? 'en' : 'zh';
+    try { localStorage.setItem('arcade.lang', this.lang); } catch (e) {}
+  },
   register(def){ this.list.push(def); return def; },
   start(i){
     const g = this.list[i];
@@ -451,11 +557,29 @@ addEventListener('keydown', e => {
   if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') ARCADE.idx = (ARCADE.idx + N - 1) % N;
   else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') ARCADE.idx = (ARCADE.idx + 1) % N;
   else if (e.key === 'Enter') ARCADE.start(ARCADE.idx);
+  else if (e.key === 'l' || e.key === 'L') ARCADE.setLang(ARCADE.lang === 'zh' ? 'en' : 'zh');
 });
 addEventListener('keyup', e => {
   keysBus[e.key] = false;
   if (ARCADE.cur && ARCADE.cur.keyup) ARCADE.cur.keyup(e);
 });
+
+// 语言胶囊可以直接点: 把画布坐标折回 530x440 的离屏坐标再命中判定
+cv.addEventListener('click', e => {
+  if (ARCADE.cur) return;
+  const r = cv.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const px = (e.clientX - r.left) / r.width * OX;
+  const py = (e.clientY - r.top) / r.height * OY;
+  const hit = langHitTest(px, py);
+  if (hit) ARCADE.setLang(hit);
+});
+
+// 语言偏好: 上次选的记在本地, 下次进来沿用
+try {
+  const saved = localStorage.getItem('arcade.lang');
+  if (saved === 'en' || saved === 'zh') ARCADE.lang = saved;
+} catch (e) {}
 
 // ---------- 主循环 ----------
 let last = performance.now();
