@@ -2619,7 +2619,7 @@ const NET = (function () {
     t: 0,
     simT: 0,           // 渲染时间轴(ms)，单调推进
     newestT: 0,        // 收到的最新服务器帧时间
-    delay: 200,        // 自适应插值缓冲(ms)
+    delay: 110,        // 自适应插值缓冲(ms)
     lat: [],           // 到达抖动采样
     gap: [],           // 到达间隔采样
     lastAt: 0,
@@ -2681,7 +2681,7 @@ const NET = (function () {
     U.buf.length = 0;
     U.simT = 0;
     U.newestT = 0;
-    U.delay = 200;
+    U.delay = 110;
     U.lat.length = 0;
     U.gap.length = 0;
     U.lastAt = 0;
@@ -2729,7 +2729,7 @@ const NET = (function () {
           if (U.gap.length >= 10) {
             const g = U.gap.slice().sort((x, y) => x - y);
             const dev = Math.max(Math.abs(g[0] - TICK_MS_C), Math.abs(g[g.length - 1] - TICK_MS_C));
-            const want = Math.max(110, Math.min(420, 90 + dev * 1.5));
+            const want = Math.max(90, Math.min(300, 70 + dev * 1.3));
             U.delay += (want - U.delay) * 0.12;
           }
         }

@@ -151,6 +151,8 @@ wss.on('connection', (ws) => {
       }
 
       // 新玩家
+      // 房主(side1/绿车)已经不在的房间直接作废, 免得加入者被塞进 1 号位变成绿车
+      if (room.started && !room.slots[0]) { send(ws, { k: 'err', msg: 'ROOM CLOSED' }); return; }
       const i = room.slots.findIndex(s => !s || (!s.ws && !s.token));
       const i2 = i >= 0 ? i : room.slots.findIndex(s => !s.ws);
       if (i2 < 0) { send(ws, { k: 'err', msg: 'ROOM FULL' }); return; }
@@ -222,7 +224,9 @@ wss.on('connection', (ws) => {
 });
 
 /* ---------------- 主循环 ---------------- */
-setInterval(() => {
+/* Windows 上 setInterval(33.3) 会被 15.6ms 的定时器粒度拖到 ~47ms(=21Hz)。
+   改成 8ms 轮询 + 时间累加器, 保证真实 30 tick/s。 */
+function tickRooms() {
   const t = now();
   for (const [code, room] of rooms) {
     // 掉线超时
@@ -248,7 +252,20 @@ setInterval(() => {
       room.finishAt = t;
     }
   }
-}, TICK_MS);
+}
+
+let tickAcc = 0, lastTickAt = Date.now();
+setInterval(() => {
+  const tn = Date.now();
+  let d = tn - lastTickAt;
+  if (d < 0) d = 0;
+  if (d > 400) d = 400;
+  lastTickAt = tn;
+  tickAcc += d;
+  let guard = 0;
+  while (tickAcc >= TICK_MS && guard < 4) { tickAcc -= TICK_MS; guard++; tickRooms(); }
+  if (tickAcc > TICK_MS) tickAcc = 0;
+}, 8);
 
 // 保活
 setInterval(() => {

@@ -162,12 +162,24 @@ function moveTank(st, t, dir, dt) {
 
 function fire(st, t) {
   if (t.bullets >= MAX_BULLET) return;
-  t.bullets++;
+  const cx = t.x + TANK / 2, cy = t.y + TANK / 2;
   const [dx, dy] = DIRV[t.dir];
+  // 枪口外推: 若前方 4~16px 内已经被墙/基地占住, 就地不发射(避免子弹一出生就爆掉贴脸的砖/自家基地)
+  let mx = cx, my = cy;
+  for (let d = 4; d <= 16; d += 2) {
+    const nx = cx + dx * d, ny = cy + dy * d;
+    const c = cellAt(nx, ny);
+    if (!c) break;
+    if (solidForTank(st.grid[c.r * COLS + c.c])) break;
+    mx = nx; my = ny;
+  }
+  if (mx === cx && my === cy) return;
+  t.bullets++;
+  t.fireT = FIRE_CD;
   st.bullets.push({
     id: st.nextBid++,
-    x: t.x + TANK / 2 + dx * 16,
-    y: t.y + TANK / 2 + dy * 16,
+    x: mx,
+    y: my,
     dir: t.dir,
     owner: t.id,
     alive: true,
@@ -202,9 +214,14 @@ function bulletHit(st, b) {
     }
     if (v === BASE) {
       b.alive = false;
+      const baseOwner = (hit.r === BASEC[1].r && hit.c === BASEC[1].c) ? 1 : 2;
+      // 自家子弹打自家基地: 只冒火星, 不炸(出生点紧贴基地, 一炮自杀会变成"莫名结束")
+      if (b.owner === baseOwner) {
+        st.events.push({ k: 'spark', x: Math.round(b.x), y: Math.round(b.y) });
+        return;
+      }
       if (!st.over) {
         st.over = true;
-        const baseOwner = (hit.r === BASEC[1].r && hit.c === BASEC[1].c) ? 1 : 2;
         st.winner = baseOwner === 1 ? 2 : 1;
         st.events.push({ k: 'base', r: hit.r, c: hit.c, w: st.winner });
         console.log('[sim] BASE hit by', b.owner, 'at', hit.r, hit.c, 'winner', st.winner);
