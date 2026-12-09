@@ -197,7 +197,7 @@ function cjkWidth(str, sc){
 // 混合排版: 中文按 max(14, 7*sc) 生成位图, 1px 落点; 英文仍是 5x7 放大 sc 倍。
 // 这样 sc>=2 时中英同高, sc=1 时中文略微顶出但至少认得出来。
 function drawTextCJK(ctx, str, x, y, sc, col, align){
-  const size = sc >= 2 ? Math.max(CJK_SMALL, 7 * sc) : 12;
+  const size = sc >= 2 ? Math.max(CJK_SMALL, 7 * sc) : 14;
   const items = [];
   let total = 0;
   for (const ch of String(str)){

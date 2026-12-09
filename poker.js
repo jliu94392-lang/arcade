@@ -858,14 +858,13 @@ const PKR = (() => {
     oc.fillStyle = 'rgba(34,224,255,.40)';
     for (const [rx, ry] of [[104, 70], [424, 70], [104, 282], [424, 282]]) oc.fillRect(rx, ry, 3, 3);
 
-    // 顶栏: 一条压暗的信息带 (机台边框会压掉顶部几像素, 内容整体下沉到 y=20)
-    oc.fillStyle = 'rgba(4,10,16,.72)'; oc.fillRect(0, 0, OX, 34);
-    oc.fillStyle = 'rgba(34,224,255,.16)'; oc.fillRect(0, 34, OX, 1);
-    drawChipStack(7, 28, 2);
-    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 24, 20, 1, 2, 'left');
+    /* 顶栏信息: 屏幕顶部会被机台边框压掉几像素, 所以整行放到 y=44 的黑区,
+       彻底离开危险区; 左盲注 / 右街道名, 中间留给顶部座位卡 */
+    drawChipStack(6, 56, 2);
+    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 22, 44, 1, 2, 'left');
     const stName = (window.I18N ? (I18N.T(STREETS[Math.min(street, 3)]) || STREETS[Math.min(street, 3)]) : STREETS[Math.min(street, 3)]);
-    drawText(oc, STREETS[Math.min(street, 3)], Math.round((OX - textW(stName, 1)) / 2), 20, 1, isNet ? 15 : 4, 'left');
-    if (isNet) drawText(oc, 'ROOM ' + U.code, 440, 20, 1, 15, 'left');
+    drawText(oc, STREETS[Math.min(street, 3)], 522 - textW(stName, 1), 44, 1, isNet ? 15 : 4, 'left');
+    if (isNet) drawText(oc, 'ROOM ' + U.code, 120, 44, 1, 15, 'left');
     // 按钮位
     const bp = POS[viewOf(isNet ? U.button : (H ? H.button : 0))] || POS[0];
     oc.fillStyle = YEL;

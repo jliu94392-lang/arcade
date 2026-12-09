@@ -24,6 +24,10 @@
     'ENTER = YES   ESC = NO': '回车 = 是    ESC = 否',
     'ENTER - QUIT': '回车  退出',
     'ENTER - RETRY': '回车  重试',
+    'ENTER = NEXT HAND   ESC = MENU': '回车 下一手    ESC 菜单',
+    'ENTER = START NEXT HAND': '回车 开始下一手',
+    'ENTER = WAIT FOR HOST': '回车 等房主开局',
+    'ENTER ROOM CODE': '输入房间码',
     'QUIT TO MENU?': '退出到主菜单?',
 
     /* --- 坦克 --- */
