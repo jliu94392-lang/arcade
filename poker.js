@@ -862,7 +862,7 @@ const PKR = (() => {
 
     /* 顶栏信息: 屏幕顶部会被机台边框压掉几像素, 所以整行放到 y=44 的黑区,
        彻底离开危险区; 左盲注 / 右街道名, 中间留给顶部座位卡 */
-    drawChipStack(6, 56, 2);
+    drawChipStack(6, 52, 2);
     drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 22, 44, 1, 2, 'left');
     const stName = (window.I18N ? (I18N.T(STREETS[Math.min(street, 3)]) || STREETS[Math.min(street, 3)]) : STREETS[Math.min(street, 3)]);
     drawText(oc, STREETS[Math.min(street, 3)], 522 - textW(stName, 1), 44, 1, isNet ? 15 : 4, 'left');
