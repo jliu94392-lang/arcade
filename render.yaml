@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: arcade-tank-1v1
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: server
+    buildCommand: npm install --omit=dev
+    startCommand: node index.js
+    healthCheckPath: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: 22.11.0

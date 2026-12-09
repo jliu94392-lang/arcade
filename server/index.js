@@ -1,0 +1,449 @@
+'use strict';
+/* ============================================================
+ * TANK 1V1 —— 静态页 + WebSocket 实时服务 (单进程)
+ * 端口: PORT 或 8732
+ * ============================================================ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+const sim = require('./sim');
+const pk = require('./pk');
+
+process.on('uncaughtException', (e) => { console.error('[uncaught]', e && e.stack || e); });
+process.on('unhandledRejection', (e) => { console.error('[reject]', e); });
+
+const ROOT = path.resolve(__dirname, '..');
+const PORT = Number(process.env.PORT || 8732);
+const TICK_MS = 1000 / 30;
+const RECONNECT_MS = 10000;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+/* ---------------- 静态 ---------------- */
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (p === '/') p = '/index.html';
+  const file = path.join(ROOT, path.normalize(p).replace(/^(\.\.[\/\\])+/, ''));
+  if (!file.startsWith(ROOT)) { res.writeHead(403); res.end('forbidden'); return; }
+  fs.readFile(file, (err, buf) => {
+    if (err) { res.writeHead(404); res.end('not found'); return; }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+    });
+    res.end(buf);
+  });
+});
+
+/* ---------------- 房间 ---------------- */
+const rooms = new Map();
+const now = () => Date.now();
+
+function newCode() {
+  let c;
+  do { c = String(1000 + Math.floor(Math.random() * 9000)); } while (rooms.has(c));
+  return c;
+}
+
+function newToken() {
+  return Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 8);
+}
+
+function send(ws, obj) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
+function roomState(room) {
+  return {
+    k: 'room',
+    code: room.code,
+    players: room.slots.map(s => (s && s.ws ? 1 : s && s.token ? 2 : 0)),
+  };
+}
+
+function broadcast(room, obj) {
+  const s = JSON.stringify(obj);
+  for (const slot of room.slots) {
+    if (slot && slot.ws && slot.ws.readyState === 1) slot.ws.send(s);
+  }
+}
+
+function startMatch(room) {
+  room.state = sim.createState();
+  room.inputs = { 1: {}, 2: {} };
+  room.rematch = [false, false];
+  room.started = true;
+  room.finishAt = 0;
+  broadcast(room, { k: 'start', sides: [1, 2] });
+}
+
+function endMatch(room, winner) {
+  if (room.state && !room.state.over) {
+    room.state.over = true;
+    room.state.winner = winner;
+  }
+  room.finishAt = now();
+  room.rematch = [false, false];
+}
+
+const wss = new WebSocketServer({ server });
+
+wss.on('connection', (ws) => {
+  ws.meta = { room: null, side: 0, token: null, alive: true, pk: null };
+
+  ws.on('message', (raw) => {
+    let m;
+    try { m = JSON.parse(raw.toString()); } catch (e) { return; }
+    if (!m || !m.k) return;
+    if (pkHandle(ws, m)) return;
+
+    /* --- 创建房间 --- */
+    if (m.k === 'create') {
+      const code = newCode();
+      const room = { code, slots: [null, null], state: null, inputs: { 1: {}, 2: {} }, started: false, rematch: [false, false], finishAt: 0 };
+      const token = newToken();
+      room.slots[0] = { ws, token, off: false, offT: 0 };
+      rooms.set(code, room);
+      ws.meta = { room, side: 1, token, alive: true };
+      send(ws, { k: 'created', code, side: 1, token });
+      broadcast(room, roomState(room));
+      return;
+    }
+
+    /* --- 加入 / 重连 --- */
+    if (m.k === 'join') {
+      const room = rooms.get(String(m.code || ''));
+      if (!room) { send(ws, { k: 'err', msg: 'NO SUCH ROOM' }); return; }
+
+      // 重连
+      if (m.token) {
+        const i = room.slots.findIndex(s => s && s.token === m.token);
+        if (i >= 0) {
+          const slot = room.slots[i];
+          if (slot.ws && slot.ws.readyState === 1) { try { slot.ws.close(); } catch (e) {} }
+          slot.ws = ws; slot.off = false; slot.offT = 0;
+          ws.meta = { room, side: i + 1, token: slot.token, alive: true };
+          send(ws, { k: 'rejoined', code: room.code, side: i + 1, token: slot.token });
+          broadcast(room, roomState(room));
+          if (room.started && room.state) broadcast(room, sim.snapshot(room.state));
+          return;
+        }
+      }
+
+      // 新玩家
+      const i = room.slots.findIndex(s => !s || (!s.ws && !s.token));
+      const i2 = i >= 0 ? i : room.slots.findIndex(s => !s.ws);
+      if (i2 < 0) { send(ws, { k: 'err', msg: 'ROOM FULL' }); return; }
+      if (i2 === 1 && room.started) { send(ws, { k: 'err', msg: 'IN PROGRESS' }); return; }
+      const token = newToken();
+      room.slots[i2] = { ws, token, off: false, offT: 0 };
+      ws.meta = { room, side: i2 + 1, token, alive: true };
+      send(ws, { k: 'joined', code: room.code, side: i2 + 1, token });
+      broadcast(room, roomState(room));
+      if (room.slots[0] && room.slots[1]) startMatch(room);
+      return;
+    }
+
+    const meta = ws.meta;
+    const room = meta.room;
+    if (!room) return;
+
+    /* --- 输入 --- */
+    if (m.k === 'i') {
+      if (!room.started || !room.state) return;
+      room.inputs[meta.side] = { d: m.d, f: !!m.f };
+      return;
+    }
+
+    /* --- 再来一局 --- */
+    if (m.k === 'rematch') {
+      if (!room.started || !room.state || !room.state.over) return;
+      room.rematch[meta.side - 1] = true;
+      broadcast(room, { k: 'rematch', who: meta.side, ready: room.rematch });
+      if (room.rematch[0] && room.rematch[1]) startMatch(room);
+      return;
+    }
+
+    /* --- 回主菜单 --- */
+    if (m.k === 'leave') {
+      room.rematch = [false, false];
+      broadcast(room, { k: 'left', who: meta.side });
+      return;
+    }
+  });
+
+  ws.on('close', () => {
+    const pkm = ws.meta && ws.meta.pk;
+    if (pkm && pkm.room){
+      const room = pkm.room;
+      const i = pkSeatOf(room, ws);
+      if (i >= 0){
+        room.seats[i].ws = null; room.seats[i].off = true; room.seats[i].offT = now();
+        pkCast(room, { k: 'poff', i });
+        if (room.hand && room.inHand && room.hand.players[i] && !room.hand.over){
+          const H = room.hand;
+          if (H.toAct === i){ pkDoAct(room, i, 'f', 0); }
+          else { H.players[i].folded = true; H.pending = Math.max(0, H.pending - 1); }
+        }
+      }
+    }
+    const meta = ws.meta;
+    if (!meta || !meta.room) return;
+    const room = meta.room;
+    const slot = room.slots[meta.side - 1];
+    if (!slot || slot.ws !== ws) return;
+    slot.ws = null;
+    slot.off = true;
+    slot.offT = now();
+    broadcast(room, { k: 'peer', side: meta.side, state: 'offline' });
+  });
+
+  ws.on('error', () => {});
+});
+
+/* ---------------- 主循环 ---------------- */
+setInterval(() => {
+  const t = now();
+  for (const [code, room] of rooms) {
+    // 掉线超时
+    for (let i = 0; i < 2; i++) {
+      const s = room.slots[i];
+      if (s && s.off && t - s.offT > RECONNECT_MS) {
+        if (room.started && room.state && !room.state.over) {
+          endMatch(room, i === 0 ? 2 : 1);
+          broadcast(room, { k: 'timeout', loser: i + 1, winner: i === 0 ? 2 : 1 });
+        }
+        room.slots[i] = null;
+      }
+    }
+    if (!room.slots[0] && !room.slots[1]) { rooms.delete(code); continue; }
+    if (!room.started || !room.state) continue;
+
+    if (!room.state.over) {
+      sim.step(room.state, room.inputs, TICK_MS / 1000);
+      const snap = sim.snapshot(room.state);
+      broadcast(room, snap);
+      room.state.events = [];
+    } else if (!room.finishAt) {
+      room.finishAt = t;
+    }
+  }
+}, TICK_MS);
+
+// 保活
+setInterval(() => {
+  wss.clients.forEach(ws => { try { ws.ping(); } catch (e) {} });
+}, 20000);
+
+/* ============================================================
+ * 德州扑克 2-4 人联机
+ * 客户端 -> 服务端: pc 创建 / pj 加入 / pre 重连 / ps 开下一手 / pa 行动 / pl 离开
+ * 服务端 -> 客户端: pcc pjoin preok proom phs pa ps pw poff pon pleft perr pseat
+ * ============================================================ */
+const prooms = new Map();
+const PK_OFF_MS = 30000;
+const PK_TURN_MS = 30000;
+
+function pkCode(){
+  let c;
+  do { c = String(1000 + Math.floor(Math.random() * 9000)); } while (prooms.has(c));
+  return c;
+}
+
+function pkCast(room, obj){
+  const s = JSON.stringify(obj);
+  for (const sl of room.seats){
+    if (sl && sl.ws && sl.ws.readyState === 1){ try { sl.ws.send(s); } catch (e) {} }
+  }
+}
+
+function pkSeatOf(room, ws){
+  return room ? room.seats.findIndex(s => s && s.ws === ws) : -1;
+}
+
+/* 把有人的座位压到 0..n-1，并把新座位号下发 */
+function pkCompact(room){
+  const live = room.seats.filter(Boolean);
+  room.seats = live.concat([null, null, null, null]).slice(0, 4);
+  live.forEach((s, i) => {
+    if (s && s.ws) send(s.ws, { k: 'pseat', seat: i, n: live.length });
+    if (s) s.ws && (s.ws.meta.pk = { room, seat: i });
+  });
+  return live.length;
+}
+
+function pkStartHand(room){
+  const n = pkCompact(room);
+  if (n < 2){ pkCast(room, { k: 'perr', msg: 'NEED 2 PLAYERS' }); return; }
+  room.hand = pk.newHand(n, room.seats.slice(0, n).map(s => s.chips), room.button % n);
+  room.inHand = true;
+  room.turnAt = now();
+  const H = room.hand;
+  const chips = H.players.map(P => P.chips);
+  const bets = H.players.map(P => P.bet);
+  for (let i = 0; i < n; i++){
+    const sl = room.seats[i];
+    if (!sl || !sl.ws) continue;
+    send(sl.ws, {
+      k: 'phs', n, button: room.button % n, hole: H.players[i].hole,
+      chips, bets, pot: pk.livePot(H), toAct: H.toAct, seat: i,
+    });
+  }
+  pkCast(room, { k: 'proom', n, inHand: true });
+}
+
+function pkEndHand(room){
+  const H = room.hand;
+  const chips = H.players.map(P => P.chips);
+  chips.forEach((c, i) => { if (room.seats[i]) room.seats[i].chips = c; });
+  pkCast(room, { k: 'pw', chips, pots: H.result.pots, hands: H.result.hands, pot: pk.livePot(H) });
+  room.inHand = false;
+  room.button = (room.button + 1) % 4;
+  pkCast(room, { k: 'proom', n: room.seats.filter(Boolean).length, inHand: false });
+}
+
+function pkDoAct(room, seat, a, n){
+  const H = room.hand;
+  if (!H || H.over) return;
+  if (H.toAct !== seat) return;
+  if (H.players[seat].folded || H.players[seat].allin) return;
+  const r = pk.applyAction(H, seat, a, n);
+  room.turnAt = now();
+  pkCast(room, {
+    k: 'pa', i: seat, amt: H.players[seat].bet, act: a,
+    pot: pk.livePot(H), toAct: H.over ? -1 : H.toAct,
+    chips: H.players.map(P => P.chips),
+  });
+  if (r === 'street' && !H.over){
+    pkCast(room, {
+      k: 'ps', board: H.board, pot: pk.livePot(H), toAct: H.toAct,
+      chips: H.players.map(P => P.chips), street: H.street,
+    });
+  }
+  if (H.over) pkEndHand(room);
+}
+
+function pkHandle(ws, m){
+  const k = m.k;
+
+  /* 创建 / 加入 / 重连 */
+  if (k === 'pc' || k === 'pj' || k === 'pre'){
+    let room = null;
+    if (k === 'pre'){
+      room = prooms.get(String(m.code || ''));
+      if (!room){ send(ws, { k: 'perr', msg: 'ROOM GONE' }); return true; }
+      const i = room.seats.findIndex(s => s && s.token === m.token);
+      if (i < 0){ send(ws, { k: 'perr', msg: 'SEAT GONE' }); return true; }
+      const sl = room.seats[i];
+      if (sl.ws && sl.ws.readyState === 1){ try { sl.ws.close(); } catch (e) {} }
+      sl.ws = ws; sl.off = false; sl.offT = 0;
+      ws.meta.pk = { room, seat: i };
+      const H = room.hand;
+      const hand = (H && room.inHand) ? {
+        n: H.n, button: H.button, board: H.board.slice(), bet: H.players.map(P => P.bet),
+        chips: H.players.map(P => P.chips), toAct: H.toAct, hole: H.players[i].hole.slice(),
+      } : null;
+      send(ws, { k: 'preok', seat: i, token: sl.token, code: room.code, snap: { hand, chips: room.seats.map(s => s ? s.chips : 0) } });
+      pkCast(room, { k: 'pon', i });
+      pkCast(room, { k: 'proom', n: room.seats.filter(Boolean).length, inHand: room.inHand });
+      return true;
+    }
+
+    if (k === 'pj'){
+      room = prooms.get(String(m.code || ''));
+      if (!room){ send(ws, { k: 'perr', msg: 'NO SUCH ROOM' }); return true; }
+    } else {
+      const code = pkCode();
+      room = { code, seats: [null, null, null, null], hand: null, inHand: false, button: 0, turnAt: 0 };
+      prooms.set(code, room);
+    }
+
+    const slot = room.seats.findIndex(s => !s);
+    if (slot < 0){ send(ws, { k: 'perr', msg: 'ROOM FULL' }); return true; }
+    if (room.inHand && k === 'pj'){ send(ws, { k: 'perr', msg: 'IN PROGRESS' }); return true; }
+
+    const token = newToken();
+    room.seats[slot] = { ws, token, off: false, offT: 0, chips: pk.START_CHIPS };
+    ws.meta.pk = { room, seat: slot };
+    if (k === 'pc') send(ws, { k: 'pcc', code: room.code, seat: slot, token });
+    else send(ws, { k: 'pjoin', code: room.code, seat: slot, token, n: room.seats.filter(Boolean).length });
+    pkCast(room, { k: 'proom', n: room.seats.filter(Boolean).length, inHand: room.inHand });
+    return true;
+  }
+
+  /* 以下需要已在房间里 */
+  const meta = ws.meta.pk;
+  if (!meta || !meta.room) return false;
+  const room = meta.room;
+  const seat = pkSeatOf(room, ws);
+  if (seat < 0) return false;
+
+  if (k === 'ps'){
+    if (seat !== 0 || room.inHand) return true;
+    pkStartHand(room);
+    return true;
+  }
+
+  if (k === 'pa'){
+    pkDoAct(room, seat, m.a === 'f' ? 'f' : m.a === 'c' ? 'c' : 'r', m.n);
+    return true;
+  }
+
+  if (k === 'pl'){
+    room.seats[seat] = null;
+    ws.meta.pk = null;
+    if (room.hand && room.inHand && room.hand.players[seat]){
+      room.hand.players[seat].folded = true;
+      const H = room.hand;
+      if (!H.over){
+        // 剩下的人继续，轮到离开者就推过去
+        if (H.toAct === seat) pkDoAct(room, seat, 'f', 0);
+      }
+    }
+    pkCast(room, { k: 'pleft', n: room.seats.filter(Boolean).length, inHand: room.inHand });
+    pkCompact(room);
+    if (!room.seats[0] && !room.seats[1] && !room.seats[2] && !room.seats[3]) prooms.delete(room.code);
+    return true;
+  }
+
+  return false;
+}
+
+/* 扑克：掉线超时移除 + 行动超时托管 + 空房回收 */
+setInterval(() => {
+  const t = now();
+  for (const [code, room] of prooms){
+    for (let i = 0; i < 4; i++){
+      const s = room.seats[i];
+      if (s && s.off && t - s.offT > PK_OFF_MS){
+        room.seats[i] = null;
+        pkCast(room, { k: 'pleft', n: room.seats.filter(Boolean).length, inHand: room.inHand });
+        pkCompact(room);
+      }
+    }
+    if (!room.seats.some(Boolean)){ prooms.delete(code); continue; }
+    if (room.inHand && room.hand && !room.hand.over && t - room.turnAt > PK_TURN_MS){
+      const H = room.hand;
+      const me = H.toAct;
+      const need = H.toMatch - H.players[me].bet;
+      pkDoAct(room, me, need > 0 ? 'f' : 'c', 0);
+    }
+  }
+}, 1000);
+
+server.listen(PORT, () => {
+  console.log('[tank1v1] http://127.0.0.1:' + PORT + '/');
+});

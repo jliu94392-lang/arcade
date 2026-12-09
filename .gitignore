@@ -1,0 +1,9 @@
+node_modules/
+*.log
+server/_*.js
+server/_*.txt
+server/_*.log
+server/_lrkey
+server/_lrkey.pub
+server/cloudflared.exe
+.DS_Store
