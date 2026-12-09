@@ -51,6 +51,16 @@ const MIME = {
 };
 
 /* ---------------- 静态 ---------------- */
+/* --- 把 html 里 "xx.js?v=xx" 的版本号替换成该文件真实修改时间(36进制) --- */
+function stampHtml(text) {
+  return text.replace(/(\b(?:src|href))="([^"?:]+)\?v=[^"]*"/g, (m, attr, rel) => {
+    try {
+      const st = fs.statSync(path.join(ROOT, rel.replace(/^\.\//, '')));
+      return attr + '="' + rel + '?v=' + Math.floor(st.mtimeMs).toString(36) + '"';
+    } catch (e) { return m; }
+  });
+}
+
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent((req.url || '/').split('?')[0]);
   if (p === '/_rooms') {
@@ -89,8 +99,14 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(ROOT)) { res.writeHead(403); res.end('forbidden'); return; }
   fs.readFile(file, (err, buf) => {
     if (err) { res.writeHead(404); res.end('not found'); return; }
+    const ext = path.extname(file).toLowerCase();
+    /* ★ 版本号自动生成: 把 index.html 里 js/css 的 ?v=xx 换成该文件真实的修改时间(36 进制)。
+       以后改完代码不用手动升版本号, 也不会因为浏览器缓存看到旧代码。 */
+    if (ext === '.html' || ext === '.htm') {
+      buf = Buffer.from(stampHtml(buf.toString('utf8')), 'utf8');
+    }
     res.writeHead(200, {
-      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Content-Type': MIME[ext] || 'application/octet-stream',
       'Cache-Control': 'no-cache',
     });
     res.end(buf);
