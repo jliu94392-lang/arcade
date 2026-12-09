@@ -1071,7 +1071,7 @@ const PKR = (() => {
         drawCard(235, 100, true, 14 * 4 + 1, true);
         drawCard(272, 112, true, 13 * 4 + 2, true);
         drawText(oc, "TEXAS HOLD'EM", 0, 168, 3, 10, 'center');
-        drawText(oc, 'NO-LIMIT ' + SB_A + '/' + BB_A + ' - START ' + START_CHIPS + ' - BROKE=REBUY', 0, 196, 1, 2, 'center');
+        drawText(oc, 'NO-LIMIT ' + SB_A + '/' + BB_A + ' · ' + (window.I18N ? I18N.T('START') : 'START') + ' ' + START_CHIPS + ' · ' + (window.I18N ? I18N.T('BROKE-REBUY') : 'BROKE-REBUY'), 0, 196, 1, 2, 'center');
         const opts = ['SINGLE VS 3 CPU', 'ONLINE 2-4P', 'AI LEVEL: ' + LV_NAME[S.lv], 'HOW TO PLAY'];
         for (let i = 0; i < 4; i++){
           const on = S.menuIdx === i;
