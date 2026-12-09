@@ -1075,6 +1075,15 @@ function updateEnemy(e, dt){
     return adv >= 6;      // 能连着走出去 6px 才算通路, 蹭一下就停的死路不算
   };
 
+  // 转向前必须已经在"目标方向的通道线"上:
+  // 往竖直走要求 x 落在格线上, 往水平走要求 y 落在格线上.
+  // 否则 moveAxis 会把它横向吸附到最近的那条线 —— 直行时突然侧移几像素, 就是那个"左右偏一下".
+  const turnAligned = (nd) => {
+    const ax = nd % 2 === 0 ? 'v' : 'h';
+    const co = ax === 'v' ? e.x : e.y;
+    return Math.abs(co - Math.round(co / CELL) * CELL) <= 4.5;
+  };
+
   // ---- 徘徊: 朝能打穿的砖墙开火, 自己开一条路出去 ----
   // 只在"四面都没路"时才需要, 这里不判断有没有路, 因为 loiter 本身就说明已经在原地磨了
   if (e.loiter && e.fireT <= 0){
@@ -1105,15 +1114,16 @@ function updateEnemy(e, dt){
     e.blockT = (e.blockT || 0) + dt;
     if (e.stuckT <= 0){
       e.stuckT = 0.4;
-      const cand = [0, 1, 2, 3].filter(nd => nd !== e.dir && canGo(nd));
+      const cand = [0, 1, 2, 3].filter(nd => nd !== e.dir && canGo(nd) && turnAligned(nd));
       if (cand.length){
         e.dir = cand[(Math.random() * cand.length) | 0];
         go(e.dir);
       } else {
-        e.dir = (e.dir + 2) % 4;    // 四面全堵: 掉头, 拉长冷却, 别再抖
+        e.dir = (e.dir + 2) % 4;    // 没有对齐的岔路 / 四面全堵: 掉头(同轴, 不用对齐), 别再抖
         e.stuckT = 0.5;
       }
       e.aiT = Math.max(e.aiT, 0.45);
+      e.turnCd = Math.max(e.turnCd, 0.45);
     }
     // 一直撞墙超过 1 秒 = 被关在死口袋里 (地图里两格宽的死胡同, 四面都是砖/钢/水).
     // 原作敌方 AI 就是靠"打砖开路"脱困的, 这里补上: 朝能打穿的那面砖墙开火, 打通再走出去
@@ -1132,11 +1142,12 @@ function updateEnemy(e, dt){
 
   // ---- 空闲时随机换向 (换向目标也必须可走) ----
   if (e.aiT <= 0){
-    const nd = Math.random() < 0.55 ? e.dir : randDir();
-    if (nd !== e.dir && canGo(nd)){
+    const nd = Math.random() < 0.6 ? e.dir : randDir();
+    if (nd !== e.dir && e.turnCd <= 0 && canGo(nd) && turnAligned(nd)){
       e.dir = nd;
       go(nd);
       e.wantBase = Math.random() < 0.35;
+      e.turnCd = 0.45;
     }
     e.aiT = 0.7 + Math.random() * 1.6;
   }
@@ -1152,14 +1163,12 @@ function updateEnemy(e, dt){
     let nd;
     if (Math.abs(dx) > Math.abs(dy)) nd = dx > 0 ? 1 : 3;
     else nd = dy > 0 ? 2 : 0;
-    if (e.turnCd <= 0 && nd !== e.dir){
+    if (e.turnCd <= 0 && nd !== e.dir && turnAligned(nd)){
       if (canGo(nd)){
         e.dir = nd;
         go(nd);
         e.turnCd = 0.45;
         e.aiT = Math.max(e.aiT, 0.45);
-      } else {
-        e.stuckT = Math.max(e.stuckT, 0.22);
       }
     }
     if (lineClear(e, target) && e.fireT <= 0 && Math.random() < dt * 2.2) fire(e, false);
@@ -2131,6 +2140,28 @@ const FONT6X10 = {
 };
 // 6x10 点阵文字 (x 绝对离屏坐标, sc 整数倍, 4邻域 1px 深色描边)
 function drawText610(ctx, str, x, y, sc, col, outCol = 0){
+  /* HUD 文案先过一遍 i18n, 命中中文再走二值化点阵 */
+  if (window.I18N) str = I18N.T(str) || str;
+  if (window.I18N && I18N.hasCJK(str) && typeof cjkBitmap === 'function'){
+    const size = 16, cw = size + 2;
+    let cx0 = x;
+    for (let i = 0; i < str.length; i++){
+      const b = cjkBitmap(str[i], size);
+      if (b){
+        for (let r = 0; r < b.rows.length; r++){
+          const line = b.rows[r];
+          if (!line) continue;
+          for (let c = 0; c < line.length; c++){
+            if (!line[c]) continue;
+            ctx.fillStyle = PAL[col];
+            ctx.fillRect(cx0 + c, y + r, 1, 1);
+          }
+        }
+      }
+      cx0 += cw;
+    }
+    return;
+  }
   const chars = String(str).toUpperCase();
   _tpx.length = 0;
   for (let i = 0; i < chars.length; i++){

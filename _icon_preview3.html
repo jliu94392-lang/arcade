@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>icon preview 3</title>
+<style>body{margin:0;background:#0b0f16}</style></head><body>
+<canvas id="c"></canvas>
+<script>
+const K={bg:'#0b0f16',cyan:'#22e0ff',magenta:'#ff3d7f',yellow:'#f8d848',white:'#f8f8f8',
+  gray:'#9c9c9c',dgray:'#4a4a4a',green:'#44c844',dgreen:'#187818',red:'#c03828',ink:'#12161c'};
+const cv=document.getElementById('c');
+let g=cv.getContext('2d');
+const R=(c,x,y,w,h)=>{ g.fillStyle=c; g.fillRect(x,y,w,h); };
+
+/* ===== G 双色扁平: 一个大色块 + 一个高光 + 一个强调 ===== */
+function G_tank(){
+  R(K.green,6,10,20,14);              // 车体
+  R(K.green,11,6,10,5);               // 炮塔
+  R(K.green,13,1,6,6);                // 炮管(粗)
+  R(K.white,8,11,3,2);                // 高光
+  R(K.magenta,15,1,2,2);              // 炮口强调
+  R(K.cyan,6,21,20,2);                // 底盘灯带
+}
+function G_snake(){
+  R(K.green,4,20,8,7); R(K.green,12,20,8,7); R(K.green,20,14,8,13);
+  R(K.green,12,8,16,7); R(K.green,12,8,7,7);
+  R(K.white,15,11,2,2); R(K.white,20,11,2,2);
+  R(K.magenta,4,7,5,5);               // 食物
+}
+function G_poker(){
+  R(K.white,4,8,13,18); R(K.red,9,15,3,3);
+  R(K.white,16,11,12,17); R(K.red,21,17,2,2);
+  R(K.cyan,14,9,1,16);
+}
+
+/* ===== H 粗描边卡通: 深色 2px 边 + 饱和填充 + 白高光 ===== */
+function outln(x,y,w,h){ R(K.ink,x,y,w,h); }
+function H_tank(){
+  outln(4,12,8,16); outln(20,12,8,16);          // 履带外框
+  R(K.dgray,6,14,4,12); R(K.dgray,22,14,4,12);  // 履带
+  outln(9,10,14,18); R(K.green,11,12,10,14);    // 车体
+  R(K.dgreen,11,12,10,2);
+  outln(12,6,9,5); R(K.green,14,8,5,2);         // 炮塔
+  outln(14,-0,4,8); R(K.gray,16,2,1,4);         // 炮管
+}
+function H_snake(){
+  const p=[[5,20],[11,20],[17,20],[21,14],[15,14],[15,8]];
+  for(const s of p){ outln(s[0]-1,s[1]-1,8,8); }
+  for(const s of p){ R(K.green,s[0],s[1]+1,6,5); }
+  R(K.green,15,9,6,4);
+  R(K.white,17,10,2,2); R(K.white,21,10,2,2);
+  outln(3,6,6,6); R(K.red,4,7,4,4);
+}
+function H_poker(){
+  outln(3,7,15,20); R(K.red,4,8,13,18); R(K.white,6,10,9,2); R(K.white,6,14,9,2);
+  outln(13,10,17,21); R(K.white,14,11,15,19);
+  R(K.red,20,16,1,1); R(K.red,18,17,5,1); R(K.red,19,18,3,1); R(K.red,20,19,1,1);
+}
+
+/* ===== I 单色剪影 + 双强调: 只用黑白 + 一点洋红/青 ===== */
+function I_tank(){
+  R(K.white,6,12,6,14); R(K.white,20,12,6,14);
+  R(K.white,10,10,12,16); R(K.white,12,6,8,5); R(K.white,14,1,4,6);
+  R(K.bg,8,14,2,10); R(K.bg,22,14,2,10);
+  R(K.bg,13,12,3,8);
+  R(K.magenta,15,1,2,2);
+  R(K.cyan,5,26,22,1);
+}
+function I_snake(){
+  const p=[[5,19],[11,19],[17,19],[19,13],[13,13],[13,7]];
+  for(const s of p) R(K.white,s[0],s[1],6,6);
+  R(K.bg,15,10,2,2); R(K.bg,18,10,2,2);
+  R(K.magenta,3,6,4,4);
+}
+function I_poker(){
+  R(K.white,3,7,13,19); R(K.bg,6,11,7,1); R(K.bg,6,14,7,1); R(K.bg,6,17,7,1);
+  R(K.cyan,15,10,13,19); R(K.bg,20,17,3,2); R(K.bg,21,16,1,1); R(K.bg,21,19,1,1);
+}
+
+const S=4,IW=32*S,GAP=14,LAB=104;
+const styles=[
+  {name:'G 双色扁平', f:[G_tank,G_snake,G_poker]},
+  {name:'H 粗描边',   f:[H_tank,H_snake,H_poker]},
+  {name:'I 剪影双色', f:[I_tank,I_snake,I_poker]},
+];
+cv.width = LAB + 3*(IW+GAP) + 20;
+cv.height = 24 + styles.length*(IW+30);
+g=cv.getContext('2d'); g.imageSmoothingEnabled=false;
+R(K.bg,0,0,cv.width,cv.height);
+g.font='13px monospace';
+styles.forEach((st,si)=>{
+  const oy=30+si*(IW+30);
+  g.fillStyle='#8899aa'; g.fillText(st.name,10,oy+IW/2);
+  st.f.forEach((fn,ki)=>{
+    const tx=LAB+ki*(IW+GAP);
+    const tmp=document.createElement('canvas'); tmp.width=32; tmp.height=32;
+    const outer=g; g=tmp.getContext('2d');
+    fn();
+    g=outer;
+    g.drawImage(tmp,tx,oy,IW,IW);
+  });
+});
+</script></body></html>

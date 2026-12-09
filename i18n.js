@@ -29,6 +29,12 @@
     /* --- 坦克 --- */
     'TANK': '坦克',
     'BATTLE': '大战',
+    '1P GAME': '单机游戏',
+    '2P BATTLE': '双人对战',
+    'ONLINE 1V1': '联机对战',
+    'ESC - LIST': 'ESC 列表',
+    'M - MUSIC OFF': 'M 音乐 关',
+    'M - MUSIC ON': 'M 音乐 开',
     'FC STYLE 1990': '1990 红白机风',
     '1 V 1': '1 对 1',
     'ONLINE BATTLE': '联机对战',
@@ -42,6 +48,13 @@
     'TYPE 4 DIGITS + ENTER · ESC = BACK': '输入 4 位数字 + 回车 · ESC 返回',
     'GAME OVER': '游戏结束',
     'STAGE CLEAR': '过关',
+    'STAGE': '关卡',
+    'ENEMY': '敌军',
+    'SCORE': '分数',
+    'BONUS': '奖励',
+    'P1 WIN': '玩家1 胜',
+    'P2 WIN': '玩家2 胜',
+    'REMAINING TANKS:': '剩余坦克:',
     'PAUSED': '暂停',
     'ESC - RESUME': 'ESC  继续',
     'ESC - MENU': 'ESC  菜单',
@@ -112,6 +125,15 @@
     'ROOM': '房间',
     'PLAYERS': '玩家',
     'PLAYER': '玩家',
+    'STD': '标准',
+    'HARD': '困难',
+    'EASY': '简单',
+    'NORMAL': '普通',
+    'OFF': '关',
+    'ON': '开',
+    'HI': '最高',
+    'LEN': '长度',
+    'SPD': '速度',
   };
 
   // 前缀匹配: 给 "BET 20" 这种 "标签 + 数字" 的拼接串用, 长的排前面
@@ -128,6 +150,8 @@
     ['POOL ', '底池 '],
     ['BLD ', '盲注 '],
     ['BET ', '下注 '],
+    ['CALL ', '跟注 '],
+    ['CHECK', '过牌'],
     ['ERR ', '错误 '],
     ['AI: ', '电脑: '],
     ['AI LEVEL: ', '电脑强度: '],
@@ -150,7 +174,13 @@
     if (Object.prototype.hasOwnProperty.call(ZH, up)) return ZH[up];
     for (let i = 0; i < PREFIX.length; i++){
       const k = PREFIX[i][0];
-      if (k.length > 1 && up.startsWith(k.toUpperCase())) return PREFIX[i][1] + s.slice(k.length);
+      if (k.length > 1 && up.startsWith(k.toUpperCase())){
+        /* 剩下的尾巴(如 "AI LEVEL: STD" 的 STD) 再查一次整串表, 查不到就原样接 */
+        let tail = s.slice(k.length);
+        const tu = tail.toUpperCase();
+        if (Object.prototype.hasOwnProperty.call(ZH, tu)) tail = ZH[tu];
+        return PREFIX[i][1] + tail;
+      }
     }
     return s;
   }

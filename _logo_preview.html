@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>logo preview v3</title>
+<style>body{margin:0;background:#080b11}</style></head><body>
+<canvas id="c"></canvas>
+<script>
+/* 直接复用 arcade.js 的 5x7 点阵, 保证和机台字一模一样 */
+const F={
+  'A':[14,17,17,31,17,17,17],'R':[30,17,17,30,20,18,17],'C':[14,17,16,16,16,17,14],
+  'D':[30,17,17,17,17,17,30],'E':[31,16,16,30,16,16,31],' ':[0,0,0,0,0,0,0]
+};
+const cv=document.getElementById('c'), g=cv.getContext('2d');
+cv.width=780; cv.height=580; g.imageSmoothingEnabled=false;
+const CY='#22e0ff',MG='#ff3d7f',YL='#f8d848',WH='#f8f8f8',INK='#07090d';
+
+/* 单位=u 的像素字; dx,dy 以"格"为单位偏移 */
+function glyphs(str,u,col,dx,dy){
+  g.fillStyle=col;
+  dx=dx||0; dy=dy||0;
+  let cx=0;
+  for(const ch of str){
+    const rows=F[ch]||F[' '];
+    for(let r=0;r<7;r++){
+      const bits=rows[r];
+      for(let b=0;b<5;b++){
+        if(bits & (1<<(4-b))) g.fillRect((cx+b+dx)*u,(r+dy)*u,u,u);
+      }
+    }
+    cx+=6;
+  }
+}
+const WIDTH=6*6; // 6 个字 * 6 格
+
+/* 1 霓虹灯管: 洋红厚边 + 青面 + 辉光 */
+function neon(x,y,u){
+  g.save(); g.translate(x,y);
+  g.shadowColor=MG; g.shadowBlur=26;
+  glyphs('ARCADE',u,MG,0,0);
+  g.shadowBlur=0;
+  glyphs('ARCADE',u,CY,0,-0.12);       // 上移一点点, 露出下方洋红当厚度
+  g.shadowColor=CY; g.shadowBlur=12;
+  glyphs('ARCADE',u,CY,0,-0.12);
+  g.restore();
+  // 扫描线
+  g.fillStyle='rgba(0,0,0,.3)';
+  for(let i=y;i<y+7*u;i+=3) g.fillRect(x,i,WIDTH*u,1);
+}
+/* 2 双层立体: 洋红侧厚 + 青面 + 白高光 */
+function solid(x,y,u){
+  g.save(); g.translate(x,y);
+  glyphs('ARCADE',u,MG,0.8,0.8);
+  glyphs('ARCADE',u,'#6f0f33',0.4,0.4);
+  glyphs('ARCADE',u,CY,0,0);
+  g.globalAlpha=.5; glyphs('ARCADE',u,WH,0,-0.14); g.globalAlpha=1;
+  g.restore();
+}
+/* 3 招牌板: 黑底 + 1 格描边 + 白字 + 洋红底线 */
+function sign(x,y,u){
+  const w=WIDTH*u, h=7*u;
+  g.fillStyle='#0c1218'; g.fillRect(x-u*2,y-u*2,w+u*4,h+u*4);
+  g.strokeStyle=CY; g.lineWidth=2;
+  g.strokeRect(x-u*1.5,y-u*1.5,w+u*3,h+u*3);
+  g.save(); g.translate(x,y);
+  [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,1],[1,-1],[-1,1]].forEach(d=>glyphs('ARCADE',u,INK,d[0],d[1]));
+  glyphs('ARCADE',u,WH,0,0);
+  g.restore();
+  g.fillStyle=MG; g.fillRect(x,y+h+u*0.4,w,u);
+}
+
+g.fillStyle='#080b11'; g.fillRect(0,0,780,580);
+g.font='13px monospace';
+const rows=[
+  ['1 霓虹灯管', neon, 62],
+  ['2 双层立体', solid, 232],
+  ['3 招牌板',   sign, 402],
+];
+rows.forEach(([name,fn,y])=>{
+  g.fillStyle='#8899aa'; g.fillText(name,26,y-12);
+  g.fillStyle='#0b1017'; g.fillRect(20,y-6,740,150);
+  g.strokeStyle='#182433'; g.strokeRect(20.5,y-5.5,740,150);
+  fn(70,y+12,7);
+});
+</script></body></html>

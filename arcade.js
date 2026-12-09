@@ -195,7 +195,7 @@ function cjkWidth(str, sc){
 // 混合排版: 中文按 max(14, 7*sc) 生成位图, 1px 落点; 英文仍是 5x7 放大 sc 倍。
 // 这样 sc>=2 时中英同高, sc=1 时中文略微顶出但至少认得出来。
 function drawTextCJK(ctx, str, x, y, sc, col, align){
-  const size = Math.max(CJK_SMALL, 7 * sc);
+  const size = sc >= 2 ? Math.max(CJK_SMALL, 7 * sc) : 12;
   const items = [];
   let total = 0;
   for (const ch of String(str)){
@@ -687,6 +687,7 @@ try {
 let last = performance.now();
 let loopErr = '';
 let loopStarted = false;
+let lastPadSig = '';
 function kickLoop(){
   requestAnimationFrame(loop);
 }
@@ -714,6 +715,16 @@ function loop(now){
     drawText(oc, String(loopErr).slice(0, 34).toUpperCase(), 0, 230, 2, 4, 'center');
     blit();
   }
+  /* 灯箱标题跟随选中项/语言实时刷新(不依赖 pad 自身 tick) */
+  try {
+    const cg = ARCADE.list[ARCADE.idx];
+    const ps = cg ? (window.I18N ? I18N.gameTitle(cg.id, cg.name) : cg.name) + '|' + ARCADE.lang : '';
+    if (ps && ps !== lastPadSig && window.__paintPad){
+      lastPadSig = ps;
+      window.__paintPad();
+    }
+  } catch (e) {}
+
   requestAnimationFrame(loop);
 }
 /* 首帧可能被浏览器吞掉(加载瞬间 rAF 挂起)，兜底重启一次 */
