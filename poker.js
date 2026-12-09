@@ -24,6 +24,36 @@ const PKR = (() => {
   const POS3 = [[211, 302], [20, 178], [402, 178]];
   const POS2 = [[211, 302], [211, 34]];
 
+  // 玩法说明 (3 页): 目标与流程 / 操作 / 牌型大小
+  const HELP = [
+    [
+      '目标: 用你的 2 张底牌, 加上桌面 5 张公共牌,',
+      '凑出最大的 5 张, 最大的人赢走底池.',
+      '盲注: 小盲 10 / 大盲 20, 每局开始强制下注.',
+      '四轮下注: 翻牌前 → 翻牌3张 → 转牌1张 → 河牌1张.',
+      '轮到你: 弃牌 / 过牌 / 跟注 / 加注 / 全下 五选一.',
+      '比牌只看牌型, 不分花色; 完全一样则平分底池.',
+    ],
+    [
+      '操作: 上下键选动作, 回车确认.',
+      '左右键调加注档位, 加注不能低于最小加注额.',
+      '15 秒不操作: 能过牌就过牌, 否则自动弃牌.',
+      '筹码输光会自动重新补充 (单机模式).',
+      'ESC 退出对局, 再按回车确认退出.',
+      'H 键在牌桌上随时打开这份说明.',
+    ],
+    [
+      '牌型从大到小:',
+      '1 皇家同花顺  同花色的 A K Q J 10',
+      '2 同花顺      五张连号且同花色',
+      '3 四条        四张同点数',
+      '4 葫芦        三条 + 一对',
+      '5 同花        五张同花色',
+      '6 顺子        五张连号',
+      '7 三条   8 两对   9 一对   10 高牌',
+    ],
+  ];
+
   /* ============================================================
    * 核心引擎 (与 server/poker.js 同源拷贝, 保持规则一致)
    * 牌: 整数 r*4+s (r 2..14, s 0..3)
@@ -602,8 +632,8 @@ const PKR = (() => {
 
     switch (S.st) {
       case 'title':
-        if (k === 'ArrowUp' || k === 'w' || k === 'W') S.menuIdx = (S.menuIdx + 2) % 3;
-        else if (k === 'ArrowDown' || k === 's' || k === 'S') S.menuIdx = (S.menuIdx + 1) % 3;
+        if (k === 'ArrowUp' || k === 'w' || k === 'W') S.menuIdx = (S.menuIdx + 3) % 4;
+        else if (k === 'ArrowDown' || k === 's' || k === 'S') S.menuIdx = (S.menuIdx + 1) % 4;
         else if (k === 'Enter'){
           if (S.menuIdx === 0){
             S.chips = [START_CHIPS, START_CHIPS, START_CHIPS, START_CHIPS];
@@ -611,11 +641,19 @@ const PKR = (() => {
             aiStartHand();
           } else if (S.menuIdx === 1){
             S.st = 'net'; U.st = 'menu'; U.idx = 0; U.err = '';
-          } else S.lv = S.lv % 3 + 1;   // 难度循环 LOOSE → STD → PRO
+          } else if (S.menuIdx === 2) S.lv = S.lv % 3 + 1;   // 难度循环 LOOSE → STD → PRO
+          else { S.helpPage = 0; S.from = 'title'; S.st = 'help'; }
         }
+        else if (k === 'h' || k === 'H'){ S.helpPage = 0; S.from = 'title'; S.st = 'help'; }
         else if (k === 'Escape') ARCADE.back();
         return;
+      case 'help':
+        if (k === 'ArrowLeft' || k === 'a' || k === 'A') S.helpPage = (S.helpPage + 2) % 3;
+        else if (k === 'ArrowRight' || k === 'd' || k === 'D') S.helpPage = (S.helpPage + 1) % 3;
+        else if (k === 'Enter' || k === 'Escape') S.st = S.from || 'title';
+        return;
       case 'table':
+        if (k === 'h' || k === 'H'){ S.helpPage = 0; S.from = 'table'; S.st = 'help'; return; }
         if (k === 'Escape'){ S.from = 'table'; S.st = 'confirm'; return; }
         if (!S.H || S.H.over || S.H.toAct !== 0) return;
         const sel = S.optIdx, rz = S.raiseIdx;
@@ -823,8 +861,7 @@ const PKR = (() => {
     // 顶栏: 一条压暗的信息带, 与台面分层
     oc.fillStyle = 'rgba(4,10,16,.72)'; oc.fillRect(0, 0, OX, 24);
     oc.fillStyle = 'rgba(34,224,255,.16)'; oc.fillRect(0, 24, OX, 1);
-    drawChipStack(8, 12, 2);
-    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 22, 8, 1, 2, 'left');
+    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 10, 8, 1, 2, 'left');
     drawText(oc, STREETS[Math.min(street, 3)], 0, 8, 1, isNet ? 15 : 4, 'center');
     if (isNet) drawText(oc, 'ROOM ' + U.code, 440, 6, 1, 15, 'left');
     // 按钮位
@@ -1032,14 +1069,14 @@ const PKR = (() => {
         drawCard(272, 112, true, 13 * 4 + 2, true);
         drawText(oc, "TEXAS HOLD'EM", 0, 168, 3, 10, 'center');
         drawText(oc, 'NO-LIMIT ' + SB_A + '/' + BB_A + ' - START ' + START_CHIPS + ' - BROKE=REBUY', 0, 196, 1, 2, 'center');
-        const opts = ['SINGLE VS 3 CPU', 'ONLINE 2-4P', 'AI LEVEL: ' + LV_NAME[S.lv]];
-        for (let i = 0; i < 3; i++){
+        const opts = ['SINGLE VS 3 CPU', 'ONLINE 2-4P', 'AI LEVEL: ' + LV_NAME[S.lv], 'HOW TO PLAY'];
+        for (let i = 0; i < 4; i++){
           const on = S.menuIdx === i;
-          const y = 232 + i * 34;
+          const y = 222 + i * 30;
           if (on && Math.floor(S.t * 3) % 2 === 0) drawText(oc, '>', 150, y, 2, 15, 'left');
           drawText(oc, opts[i], 0, y, 2, on ? 10 : 3, 'center');
         }
-        drawText(oc, 'UP/DOWN + ENTER', 0, 348, 1, 2, 'center');
+        drawText(oc, 'UP/DOWN + ENTER', 0, 352, 1, 2, 'center');
         drawText(oc, 'ESC = BACK', 0, 366, 1, 1, 'center');
         blit();
         return;
@@ -1051,6 +1088,19 @@ const PKR = (() => {
           if (U.st === 'result') drawResult();
           if (U.err) drawText(oc, U.err, 0, 360, 1, 8, 'center');
         } else drawNetScreen();
+        blit();
+        return;
+      }
+      case 'help': {
+        oc.fillStyle = PAL[0]; oc.fillRect(0, 0, OX, OY);
+        oc.fillStyle = FELT; oc.fillRect(20, 20, OX - 40, OY - 40);
+        oc.strokeStyle = EDGE; oc.lineWidth = 2; oc.strokeRect(21, 21, OX - 42, OY - 42);
+        drawText(oc, '玩法说明  ' + (S.helpPage + 1) + '/3', 0, 32, 2, 10, 'center');
+        const lines = HELP[S.helpPage];
+        for (let i = 0; i < lines.length; i++){
+          drawText(oc, lines[i], 44, 112 + i * 30, 1, 15, 'left');
+        }
+        drawText(oc, '< > 翻页    ENTER / ESC 返回', 0, 396, 1, 2, 'center');
         blit();
         return;
       }
@@ -1129,6 +1179,7 @@ const PKR = (() => {
     U.st = 'menu'; U.idx = 0; U.err = ''; U.code = ''; U.token = ''; U.seat = -1;
     U.input = ''; U.reC = 0; U.potNow = null;
     S.chips = [START_CHIPS, START_CHIPS, START_CHIPS, START_CHIPS];
+    S.helpPage = 0; S.from = 'title';
   }
 
   function leave(){

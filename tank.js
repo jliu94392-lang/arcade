@@ -890,9 +890,43 @@ function muzzle(t){
   const m = [ [t.x + h, t.y - 4], [t.x + PX + 4, t.y + h], [t.x + h, t.y + PX + 4], [t.x - 4, t.y + h] ];
   return m[t.dir]; // dir: 0上 1右 2下 3左
 }
+// 这一炮打出去有没有意义: 正前方射线上得有真目标(玩家坦克 / 基地 / 能打穿的砖), 否则别放空炮
+function aimHasTarget(t, allowBrick = true){
+  const [mx, my] = muzzle(t);
+  const vx = [0, 1, 0, -1][t.dir], vy = [-1, 0, 1, 0][t.dir];
+  const maxD = CELL * 13;
+  for (let d = 6; d <= maxD; d += 3){
+    const x = mx + vx * d, y = my + vy * d;
+    if (x < 0 || y < 0 || x >= COLS * CELL || y >= ROWS * CELL) return false;
+    // 玩家坦克
+    if (P.alive && P.spawnT <= 0 && P.invuln <= 0 &&
+        x > P.x - 2 && x < P.x + PX + 2 && y > P.y - 2 && y < P.y + PX + 2) return true;
+    const tt = tAt(Math.floor(y / CELL), Math.floor(x / CELL));
+    if (tt === T_BRICK) return allowBrick;            // 砖: 只有明确要开路时才算目标
+    if (tt === T_BASE) return true;                   // 玩家基地
+    if (tt === T_WATER) continue;                     // 水: 子弹能飞过去, 不算遮挡, 继续往里找目标
+    if (tt !== T_EMPTY && tt !== T_GRASS) return false; // 钢/废墟: 挡住视线, 不打了
+  }
+  return false;
+}
+
 function fire(t, isPlayer){
   if (t.fireT > 0) return false;
   if (B.some(b => b.who === t)) return false; // 每辆坦克限1轮
+  // 敌方: 正前方射线上没有真目标(玩家/基地/可打穿的砖)就别开火, 空放炮既没意义又会误伤队友
+  if (!isPlayer && !aimHasTarget(t)) return false;
+  // 敌方: 前方同一条走廊里有队友就别开火 —— 免得好端端把自己人打着
+  if (!isPlayer){
+    const vert = t.dir % 2 === 0;
+    const allyAhead = E.some(o => {
+      if (o === t || o.spawnT > 0) return false;
+      const lat = Math.abs(vert ? o.x - t.x : o.y - t.y);
+      const lon = vert ? o.y - t.y : o.x - t.x;
+      const fwd = (t.dir === 1 || t.dir === 2) ? lon > 0 : lon < 0;
+      return fwd && lat < 20 && lon < CELL * 3;
+    });
+    if (allyAhead) return false;
+  }
   const [mx, my] = muzzle(t);
   const v = isPlayer ? 340 : 240;
   const info = TYPE_INFO[t.type] || {};
@@ -907,7 +941,10 @@ function fire(t, isPlayer){
       who: t, pierce: isPlayer ? t.power : false,   // 穿甲看发射者自身 star 状态 (PvE 下只有 P 发射, 行为不变)
     });
   }
-  t.fireT = isPlayer ? 0.45 : (info.fire || 1);
+  // 敌方装填时间不再是死数字: 每发都在 ±30% 上下浮动, 偶尔补一枪(连点两下扳机)
+  if (isPlayer) t.fireT = 0.45;
+  else if (Math.random() < 0.25) t.fireT = 0.12 + Math.random() * 0.12;
+  else t.fireT = (info.fire || 1) * (0.72 + Math.random() * 0.56);
   // 开完枪短暂锁住朝向: 临时改朝向来打砖的坦克会在一两帧内改回去,
   // 肉眼看就是"车头没动、子弹从侧面飞出去"; 锁 0.3s 让它把朝向亮出来
   if (!isPlayer) t.holdDir = 0.3;
@@ -1020,18 +1057,58 @@ function spawnEnemy(){
   const info = TYPE_INFO[tp];
   E.push({
     x: sx, y: sy,
-    dir: 2, speed: info.speed, type: tp, color: info.color, hp: info.hp,
+    dir: [1, 2, 3][Math.floor(Math.random() * 3)], speed: info.speed, type: tp, color: info.color, hp: info.hp,
+    wanderT: 1.0 + Math.random() * 1.4, sameT: 0,
     aiT: 0, fireT: 0.8 + Math.random(), spawnT: 1.2, invuln: 0.6, stuckT: 0, turnCd: 0,
     // 性格: 免得所有敌车像同一个程序跑出来的 —— 有的爱追、有的爱绕, 有的反应快有的磨蹭
-    aggr: 0.35 + Math.random() * 0.9,        // 追击倾向
+    aggr: 0.6 + Math.random() * 0.9,        // 追击倾向
     pace: 0.7 + Math.random() * 0.7,         // 停顿/冷却的整体倍率
     wantBase: Math.random() < 0.2, isPlayer: false,
   });
   return true;
 }
 
+// 从 (fromR,fromC) 到 (toR,toC) 的下一步方向: 0上 1右 2下 3左, 无路返回 -1
+// 用 Dijkstra(格子只有 169 个, 直接排序也够快): 空地代价 1, 可打穿的砖代价 4, 钢/水不可通行
+function pathNextDir(fromR, fromC, toR, toC){
+  const INF = 1e9, N = ROWS * COLS;
+  const dist = new Array(N).fill(INF), next = new Array(N).fill(-1);
+  const dr = [-1, 0, 1, 0], dc = [0, 1, 0, -1];
+  const pq = [[0, toR, toC]];
+  dist[toR * COLS + toC] = 0;
+  while (pq.length){
+    pq.sort((a, b) => b[0] - a[0]);
+    const [d0, r, c] = pq.pop();
+    if (d0 > dist[r * COLS + c]) continue;
+    for (let k = 0; k < 4; k++){
+      const nr = r + dr[k], nc = c + dc[k];
+      if (nr < 0 || nc < 0 || nr >= ROWS || nc >= COLS) continue;
+      const tt = tAt(nr, nc);
+      if (tt === T_STEEL || tt === T_WATER) continue;
+      const w = tt === T_BRICK ? 4 : 1;
+      const nd = d0 + w;
+      if (nd < dist[nr * COLS + nc]){
+        dist[nr * COLS + nc] = nd;
+        next[nr * COLS + nc] = (k + 2) % 4;   // 从这一格往目标走的方向
+        pq.push([nd, nr, nc]);
+      }
+    }
+  }
+  return next[fromR * COLS + fromC];
+}
+
 function updateEnemy(e, dt){
   if (e.spawnT > 0){ e.spawnT -= dt; return; }
+  if (window.__AI_ON){
+    e.logT = (e.logT || 0) + dt;
+    if (e.logT > 0.5){
+      e.logT = 0;
+      window.__AI_LOG.push([e.type, e.dir, Math.round(e.x), Math.round(e.y),
+        +e.turnCd.toFixed(2), +e.fireT.toFixed(2), +(e.wanderT || 0).toFixed(1),
+        +(e.turnLock || 0).toFixed(2), +(e.holdDir || 0).toFixed(2), +(e.blockT || 0).toFixed(1),
+        Math.round(Math.hypot(P.x - e.x, P.y - e.y))]);
+    }
+  }
   if (e.invuln > 0) e.invuln -= dt;
   if (G.freezeT > 0) return;   // 冻住
   if (e.stuckT > 0){ e.stuckT -= dt; if (e.stuckT < 0) e.stuckT = 0; }
@@ -1039,15 +1116,26 @@ function updateEnemy(e, dt){
   if (e.holdDir > 0) e.holdDir -= dt;          // 刚开过火: 朝向锁, 见 fire()
   if (e.turnLock > 0) e.turnLock -= dt;        // 刚转过向: 一段时间内不再转
   if (e.revCd > 0) e.revCd -= dt;              // 掉头冷却: 防止两格之间来回撞
+  if (e.wanderT > 0) e.wanderT -= dt;          // 刚出生的瞎逛期: 不追人, 只巡
+  if (e.engageT > 0) e.engageT -= dt;          // 正在跟玩家交火: 别被"去目的地"的逻辑拽回去
+  if (e.drillCd > 0) e.drillCd -= dt;          // 打砖开路的冷却
   e.fireT -= dt;
   e.aiT -= dt;
+  const R = (a, b) => a + Math.random() * (b - a);
+  const pace = e.pace || 1;
   const pd = e.dir;                            // 本帧开始时的朝向, 用于判断这一帧有没有转
   // 转向的三个闸: 开火后 0.3s(holdDir) / 转过向后 0.7s(turnLock) / 自己的子弹还贴在身边.
 // 第三条是关键: 子弹飞出去 40px 后车身才允许转, 否则"车头已经朝上、子弹还在旁边横着飞",
   // 肉眼就是"没转身却从侧面开火". 用函数而不是常量: 同一帧里前一个分支开完火, 后面的分支必须立刻看到锁.
   const canTurn = () => e.holdDir <= 0 && e.turnLock <= 0 &&
     !B.some(b => b.who === e && Math.hypot(b.x - e.x, b.y - e.y) < 130)
-  if (e.turnPause > 0){ e.turnPause -= dt; return; }   // 刚转完身: 定住 0.13s, 让转向被看清
+  if (e.turnPause > 0){ e.turnPause -= dt; return; }   // 刚转完身: 定住一会儿, 让转向被看清
+  // ---- 偶发犹豫/走神: 真人也这样, 不是每一步都立刻做决定 ----
+  if (e.hesT > 0){ e.hesT -= dt; return; }
+  if (e.aimT <= 0 && e.holdDir <= 0 && e.loiter !== true && Math.random() < dt * 0.22){
+    e.hesT = R(0.12, 0.3) * pace;
+    return;
+  }
 
   // ---- 徘徊检测: 每 1.4 秒结算一次净位移 ----
   // 敌人被关在一两格宽的兜里时, 每帧都能走一点(所以 blocked 一直为假), 但 1.4 秒后几乎回到原处.
@@ -1057,7 +1145,7 @@ function updateEnemy(e, dt){
     e.probeT = 0;
     const netMove = Math.hypot(e.x - (e.px0 === undefined ? e.x : e.px0),
                               e.y - (e.py0 === undefined ? e.y : e.py0));
-    e.loiter = netMove < CELL * 1.3;
+    e.loiter = netMove < CELL * 0.9;
     e.px0 = e.x; e.py0 = e.y;
   }
 
@@ -1094,11 +1182,39 @@ function updateEnemy(e, dt){
   // 转向前必须已经在"目标方向的通道线"上:
   // 往竖直走要求 x 落在格线上, 往水平走要求 y 落在格线上.
   // 否则 moveAxis 会把它横向吸附到最近的那条线 —— 直行时突然侧移几像素, 就是那个"左右偏一下".
+  // 离格线近一点(<=14px)就允许转, 转身时由 moveAxis 吸附到线上.
+  // 只用 ±4.5px 太苛刻: 一路直行的车几乎永远踩不到那个窗口, 就表现为"只会上下不会左右".
+  const nearLine = (nd) => {
+    const ax = nd % 2 === 0 ? 'v' : 'h';
+    const co = ax === 'v' ? e.x : e.y;
+    return Math.abs(co - Math.round(co / CELL) * CELL) <= 14;
+  };
   const turnAligned = (nd) => {
     const ax = nd % 2 === 0 ? 'v' : 'h';
     const co = ax === 'v' ? e.x : e.y;
     return Math.abs(co - Math.round(co / CELL) * CELL) <= 4.5;
   };
+
+  // ---- 兜底防卡死: 2 秒内几乎没挪动(含各种冷却/锁/对准都没通过的情况) -> 强制脱困 ----
+  // 正常逻辑里每一处都可能"差一点就转不了", 叠起来就会出现杵在墙角不动.
+  // 这里不看任何冷却: 先找能走的方向直接走, 都不通就朝砖开一炮, 保证不会永久卡住.
+  if (e.chkX === undefined){ e.chkX = e.x; e.chkY = e.y; e.chkT = 0; }
+  e.chkT += dt;
+  if (e.chkT > 2){
+    if (Math.hypot(e.x - e.chkX, e.y - e.chkY) < 6){
+      e.holdDir = 0; e.turnLock = 0; e.turnCd = 0; e.stuckT = 0; e.turnPause = 0;
+      e.aimT = 0; e.aimPend = false; e.revCd = 0;
+      const free = [0, 1, 2, 3].filter(nd => canGo(nd));
+      if (free.length){
+        e.dir = free[0];
+        go(e.dir);
+      } else {
+        const bd = [0, 1, 2, 3].filter(nd => brickAhead(nd));
+        if (bd.length){ e.dir = bd[0]; fire(e, false); }
+      }
+    }
+    e.chkX = e.x; e.chkY = e.y; e.chkT = 0;
+  }
 
   // ---- 瞄准到点才开火 ----
   // 打砖开路不再"改个朝向立刻扣扳机", 那样车身根本来不及转向, 看起来就是侧面漏子弹.
@@ -1111,16 +1227,44 @@ function updateEnemy(e, dt){
     }
   }
 
+  // ---- 近身交火: 玩家在 5 格内就先转头招呼他, 别装作没看见 ----
+  if (P.alive && P.spawnT <= 0 && e.wanderT <= 0 && e.turnCd <= 0 && e.fireT <= 0 && canTurn()){
+    const ddx = (P.x + PX / 2) - (e.x + PX / 2);
+    const ddy = (P.y + PX / 2) - (e.y + PX / 2);
+    if (Math.hypot(ddx, ddy) < CELL * 8){
+      const nd2 = Math.abs(ddx) > Math.abs(ddy) ? (ddx > 0 ? 1 : 3) : (ddy > 0 ? 2 : 0);
+      if (turnAligned(nd2) || nearLine(nd2)){
+        if (e.dir !== nd2){
+          e.dir = nd2;
+          e.engageT = 1.2;                 // 已经盯上玩家: 一秒多内不理会"去目的地"
+          e.turnPause = Math.random() < 0.8 ? R(0.06, 0.16) * pace : 0;
+          e.turnLock = Math.max(e.turnLock, R(0.35, 0.6) * pace);
+          e.turnCd = 0.3;
+        } else if (lineClear(e, P)){
+          e.engageT = 1.2;
+          fire(e, false);
+        }
+      }
+    }
+  }
+
+  // ---- 炮口对着东西就打: 玩家、基地、挡路的砖都算 ----
+  // 之前只盯着"玩家", 基地摆在面前也不理, 于是它绕着基区走.
+  if (e.fireT <= 0 && canTurn() && aimHasTarget(e, false)){
+    e.engageT = 0.9;
+    fire(e, false);
+  }
+
   // ---- 徘徊: 朝能打穿的砖墙开火, 自己开一条路出去 ----
   // 只在"四面都没路"时才需要, 这里不判断有没有路, 因为 loiter 本身就说明已经在原地磨了
   if (e.loiter && e.fireT <= 0 && canTurn() && e.aimT <= 0){
     const dirs = [0, 1, 2, 3].filter(nd => brickAhead(nd));
     if (dirs.length){
       e.dir = dirs[(Math.random() * dirs.length) | 0];
-      e.aimT = 0.2;                 // 先亮朝向, 0.2s 后再开火
+      e.aimT = R(0.14, 0.28) * pace;                 // 先亮朝向, 0.2s 后再开火
       e.aimPend = true;
-      e.turnPause = 0.13;
-      e.turnLock = 0.7;
+      e.turnPause = Math.random() < 0.8 ? R(0.06, 0.16) * pace : 0;
+      e.turnLock = Math.max(e.turnLock, R(0.5, 0.95) * pace);
     }
   }
 
@@ -1150,9 +1294,13 @@ function updateEnemy(e, dt){
         e.dir = pool[(Math.random() * pool.length) | 0];
         go(e.dir);
       } else if (e.revCd <= 0){
-        e.dir = (e.dir + 2) % 4;    // 四面全堵: 掉头, 但 1.2s 内只许掉头一次, 否则就是两格来回撞
-        e.revCd = 1.2;
-        e.stuckT = 0.5;
+        // 四面都走不出去: 先掉头, 掉头也不通就挨个方向转 90° 试 —— 别撞进墙角就杵在那不动
+        const tryDirs = [(e.dir + 2) % 4, (e.dir + 1) % 4, (e.dir + 3) % 4, 0, 1, 2, 3];
+        e.dir = tryDirs.find(d => canGo(d));
+        if (e.dir === undefined) e.dir = (pd + 1) % 4;
+        e.revCd = R(0.35, 0.7) * pace;
+        e.stuckT = 0.35;
+        go(e.dir);   // 立刻试走一步, 别在墙角杵着
       }
       e.aiT = Math.max(e.aiT, 0.45);
       e.turnCd = Math.max(e.turnCd, 0.45);
@@ -1164,28 +1312,75 @@ function updateEnemy(e, dt){
       const dirs = [0, 1, 2, 3].filter(nd => brickAhead(nd));
       if (dirs.length && e.fireT <= 0){
         e.dir = dirs[(Math.random() * dirs.length) | 0];
-        e.aimT = 0.2;               // 同上: 先转过去站 0.2s 再打
+        e.aimT = R(0.14, 0.28) * pace;               // 同上: 先转过去站 0.2s 再打
         e.aimPend = true;
-        e.turnPause = 0.13;
-        e.turnLock = 0.7;
+        e.turnPause = Math.random() < 0.8 ? R(0.06, 0.16) * pace : 0;
+        e.turnLock = Math.max(e.turnLock, R(0.5, 0.95) * pace);
       }
     }
-    if (e.fireT <= 0 && Math.random() < dt * 0.5) fire(e, false);
-    if (e.dir !== pd){ e.turnLock = 0.7; e.turnPause = 0.13; }
+    if (e.fireT <= 0 && e.blockT > 0.8 && brickAhead(e.dir) && Math.random() < dt * 0.4) fire(e, false);   // 真卡住才轰砖, 刚蹭一下不打
+    if (e.dir !== pd){ e.turnLock = Math.max(e.turnLock, R(0.5, 0.95) * pace); e.turnPause = Math.max(e.turnPause, Math.random() < 0.8 ? R(0.06, 0.16) * pace : 0); }
     return;   // 撞墙帧不做追击判定, 否则下一帧又被拧回撞墙方向
   }
   e.blockT = 0;
 
-  // ---- 空闲时随机换向 (换向目标也必须可走) ----
-  if (e.aiT <= 0){
-    const nd = Math.random() < 0.6 ? e.dir : randDir();
-    if (nd !== e.dir && canTurn() && e.turnCd <= 0 && canGo(nd) && turnAligned(nd)){
-      e.dir = nd;
-      go(nd);
-      e.wantBase = Math.random() < 0.35;
-      e.turnCd = 0.45;
+  // ---- 目的地巡场: 先定一个格子当终点, 一路开过去, 到了再换 ----
+  // 不再"每 X 秒随机拐一次": 那样参数一小就原地磨, 一大就一条道走到尾.
+  // 现在转弯只发生在路口, 目的地在哪就往哪拐, 行程连续又不会一直走到头.
+  e.goalT = (e.goalT || 0) + dt;
+  const atGoal = e.goal &&
+    Math.hypot(e.goal.c * CELL + CELL / 2 - (e.x + PX / 2), e.goal.r * CELL + CELL / 2 - (e.y + PX / 2)) < CELL * 1.3;
+  if (!e.goal || atGoal || e.goalT > 9){
+    e.goalT = 0;
+    for (let k = 0; k < 10; k++){
+      // 一半概率去玩家附近, 一半随机: 既会主动压上来, 也会满图跑
+      const nearP = Math.random() < 0.9 && P.alive;
+      const gr = nearP ? Math.max(0, Math.min(ROWS - 1, Math.round(P.y / CELL) + ((Math.random() * 3) | 0) - 1))
+                       : (Math.random() * ROWS) | 0;
+      const gc = nearP ? Math.max(0, Math.min(COLS - 1, Math.round(P.x / CELL) + ((Math.random() * 3) | 0) - 1))
+                       : (Math.random() * COLS) | 0;
+      // 目的地必须是"坦克能站上去的空地": 之前只查了有没有坦克, 没查砖/钢,
+      // 于是目的地经常落在砖墙里, 它就一路怼着墙轰, 看起来很迷.
+      const gt = tAt(gr, gc);
+      const open = gt === T_EMPTY || gt === T_GRASS;
+      if (open && !tankBlocked(gc * CELL + 1, gr * CELL + 1, null)){ e.goal = { r: gr, c: gc }; break; }
     }
-    e.aiT = 0.7 + Math.random() * 1.6;
+  }
+  if (e.goal && e.engageT <= 0 && e.turnCd <= 0 && canTurn() && e.turnPause <= 0){
+    // 每 0.35 秒重算一次通往玩家的最短路: 有路就照着路走, 不再"朝目标直线撞墙"
+    e.pathT = (e.pathT || 0) - dt;
+    if (e.pathT <= 0){
+      e.pathT = 0.35;
+      if (P.alive){
+        const cr = Math.min(ROWS - 1, Math.max(0, Math.floor((e.y + PX / 2) / CELL)));
+        const cc = Math.min(COLS - 1, Math.max(0, Math.floor((e.x + PX / 2) / CELL)));
+        const pr = Math.min(ROWS - 1, Math.max(0, Math.floor((P.y + PX / 2) / CELL)));
+        const pc = Math.min(COLS - 1, Math.max(0, Math.floor((P.x + PX / 2) / CELL)));
+        e.pathDir = pathNextDir(cr, cc, pr, pc);
+      } else e.pathDir = -1;
+    }
+    const gx = e.goal.c * CELL + CELL / 2, gy = e.goal.r * CELL + CELL / 2;
+    const gdx = gx - (e.x + PX / 2), gdy = gy - (e.y + PX / 2);
+    const hFirst = Math.abs(gdx) > Math.abs(gdy);
+    let want = hFirst ? (gdx > 0 ? 1 : 3) : (gdy > 0 ? 2 : 0);
+    // 有寻路结果就以它为准 (它会自己绕开水体和钢墙)
+    if (P.alive && e.pathDir >= 0) want = e.pathDir;
+    const alt = (want % 2 === 0) ? (gdx > 0 ? 1 : 3) : (gdy > 0 ? 2 : 0);
+    if (want !== e.dir && canGo(want) && (turnAligned(want) || nearLine(want))){
+      e.dir = want; go(e.dir); e.turnCd = 0.3;
+    } else if (!canGo(e.dir) && canGo(alt) && (turnAligned(alt) || nearLine(alt))){
+      e.dir = alt; go(e.dir); e.turnCd = 0.3;
+    } else if (!canGo(e.dir) && want === e.dir && canGo(alt) && (turnAligned(alt) || nearLine(alt))){
+      e.dir = alt; go(e.dir); e.turnCd = 0.3;
+    } else if (want !== e.dir && !canGo(want) && brickAhead(want) && e.fireT <= 0 && (e.drillCd || 0) <= 0
+               && (turnAligned(want) || nearLine(want))){
+      // 想去的方向被砖挡住: 转头把砖打穿, 自己开一条通往玩家的路 (这才是"主动找上门")
+      e.dir = want;
+      e.aimT = R(0.14, 0.28) * pace;
+      e.aimPend = true;
+      e.turnLock = Math.max(e.turnLock, R(0.4, 0.7) * pace);
+      e.drillCd = 1.8;
+    }
   }
 
   // ---- 追击: 目标方向可走才转, 且 0.45s 内最多改一次向 ----
@@ -1195,11 +1390,23 @@ function updateEnemy(e, dt){
     : P;
   const dx = (target.x + PX/2) - (e.x + PX/2);
   const dy = (target.y + PX/2) - (e.y + PX/2);
-  if (Math.abs(dx) > 12 && Math.abs(dy) > 12){
+  if (e.wanderT <= 0 && Math.abs(dx) > 12 && Math.abs(dy) > 12){
     let nd;
     if (Math.abs(dx) > Math.abs(dy)) nd = dx > 0 ? 1 : 3;
     else nd = dy > 0 ? 2 : 0;
-    if (e.turnCd <= 0 && nd !== e.dir && turnAligned(nd) && canTurn()){
+    // 主轴被墙挡住就立刻改走另一个轴(能绕一点也往目标压), 否则它会在同一片区域里来回蹭
+    if (!canGo(nd)){
+      const alt0 = Math.abs(dx) > Math.abs(dy) ? (dy > 0 ? 2 : 0) : (dx > 0 ? 1 : 3);
+      if (canGo(alt0)) nd = alt0;
+    }
+    // 真人不是每一步都走最优解: 有一定概率先挑另一个轴, 走偏了再拐回来 (越怂的车越容易选错)
+    if (Math.random() < 0.22 * (1.3 - (e.aggr || 0.6))){
+      const alt = Math.abs(dx) > Math.abs(dy) ? (dy > 0 ? 2 : 0) : (dx > 0 ? 1 : 3);
+      if (canGo(alt) && turnAligned(alt)) nd = alt;
+    }
+    // 已经贴到跟前时先愣半拍再压上来, 别像程序一样一路无缝推进
+    if (Math.hypot(dx, dy) < CELL * 2.2 && Math.random() < dt * 0.5) return;
+    if (e.turnCd <= 0 && nd !== e.dir && (turnAligned(nd) || nearLine(nd)) && canTurn()){
       if (canGo(nd)){
         e.dir = nd;
         go(nd);
@@ -1208,9 +1415,12 @@ function updateEnemy(e, dt){
       }
     }
     if (lineClear(e, target) && e.fireT <= 0 && Math.random() < dt * 2.2) fire(e, false);
-  } else if (e.fireT <= 0 && Math.random() < dt * 0.8) fire(e, false);
+  } else if (e.fireT <= 0 && Math.random() < dt * 0.5){
+    // 已经贴到玩家附近: 只有"炮口真的对着能打的东西"才开火, 不再无缘无故放空炮
+    if (lineClear(e, target) || brickAhead(e.dir)) fire(e, false);
+  }
 
-  if (e.dir !== pd){ e.turnLock = 0.7; e.turnPause = 0.13; }
+  if (e.dir !== pd){ e.turnLock = Math.max(e.turnLock, R(0.5, 0.95) * pace); e.turnPause = Math.max(e.turnPause, Math.random() < 0.8 ? R(0.06, 0.16) * pace : 0); }
 }
 
 // ---------- 子弹 ----------
@@ -1396,8 +1606,7 @@ function updateBullets(dt){
           }
         }
       } else {
-        // 敌方子弹: 先判玩家, 没中玩家就继续飞, 也会误伤挡在弹道上的其他敌人
-        // (AI 本身不会瞄准队友, 这里只是让"友军误伤"在物理层生效)
+        // 敌方子弹: 只打玩家. 队友之间互相打不伤血(子弹直接穿过), 免得 AI 自己把自己人清光
         if (P.alive && P.spawnT <= 0 && P.invuln <= 0 &&
             rectsOverlap(b.x - 2, b.y - 2, P.x, P.y, 4, PX)){
           B.splice(i, 1);
