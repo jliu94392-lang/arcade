@@ -1034,11 +1034,14 @@ function updateEnemy(e, dt){
   if (e.stuckT > 0){ e.stuckT -= dt; if (e.stuckT < 0) e.stuckT = 0; }
   if (e.turnCd > 0) e.turnCd -= dt;
   if (e.holdDir > 0) e.holdDir -= dt;          // 刚开过火: 朝向锁, 见 fire()
+  if (e.turnLock > 0) e.turnLock -= dt;        // 刚转过向: 一段时间内不再转
   e.fireT -= dt;
   e.aiT -= dt;
-  // 朝向锁期间一律不许转向 —— 否则"临时改朝向来打砖"会在一两帧内改回去,
-  // 肉眼看就是车头没动、子弹却从侧面飞出去
-  const canTurn = e.holdDir <= 0;
+  const pd = e.dir;                            // 本帧开始时的朝向, 用于判断这一帧有没有转
+  // 转向有两个闸: holdDir(开火后 0.3s) 和 turnLock(转过向后 0.7s).
+  // 否则"临时改朝向来打砖"会在一两帧内改回去, 肉眼看就是车头没动、子弹从侧面飞出去
+  const canTurn = e.holdDir <= 0 && e.turnLock <= 0;
+  if (e.turnPause > 0){ e.turnPause -= dt; return; }   // 刚转完身: 定住 0.13s, 让转向被看清
 
   // ---- 徘徊检测: 每 1.4 秒结算一次净位移 ----
   // 敌人被关在一两格宽的兜里时, 每帧都能走一点(所以 blocked 一直为假), 但 1.4 秒后几乎回到原处.
@@ -1119,7 +1122,7 @@ function updateEnemy(e, dt){
   // 原来 blocked 每帧都直接 randDir(), 随机又可能选中刚撞死的那面, 于是原地左右抽搐
   if (blocked){
     e.blockT = (e.blockT || 0) + dt;
-    if (e.stuckT <= 0 && canTurn){
+    if (e.stuckT <= 0 && (canTurn || e.blockT > 0.6)){
       e.stuckT = 0.4;
       const cand = [0, 1, 2, 3].filter(nd => nd !== e.dir && canGo(nd) && turnAligned(nd));
       if (cand.length){
@@ -1143,6 +1146,7 @@ function updateEnemy(e, dt){
       }
     }
     if (e.fireT <= 0 && Math.random() < dt * 0.5) fire(e, false);
+    if (e.dir !== pd){ e.turnLock = 0.7; e.turnPause = 0.13; }
     return;   // 撞墙帧不做追击判定, 否则下一帧又被拧回撞墙方向
   }
   e.blockT = 0;
@@ -1180,6 +1184,8 @@ function updateEnemy(e, dt){
     }
     if (lineClear(e, target) && e.fireT <= 0 && Math.random() < dt * 2.2) fire(e, false);
   } else if (e.fireT <= 0 && Math.random() < dt * 0.8) fire(e, false);
+
+  if (e.dir !== pd){ e.turnLock = 0.7; e.turnPause = 0.13; }
 }
 
 // ---------- 子弹 ----------

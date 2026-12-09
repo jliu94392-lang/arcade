@@ -138,8 +138,8 @@ function drawText(ctx, str, x, y, sc, col, align, outCol = 0){
 // 得到硬边像素字, 再按 sc 放大, 观感和旁边的英文字是同一套。
 const CJK_SIZE = 22;                      // 主菜单大字号
 const CJK_SMALL = 14;                     // 游戏内小字号
-const BAR_CJK = 16;                       // 底部滚动条: 比英文块略高一点更饱满, 靠字距平衡密度
-const BAR_CJK_Y = 394;                    // 16px 字: 394~410, 比英文基线下沉 2px 更贴信息栏
+const BAR_CJK = 18;                       // 底部滚动条: 比英文块大一档, 靠字距平衡密度
+const BAR_CJK_Y = 400;                    // 18px 字: 400~418, 贴信息栏下沿
 const CJK_FAMILY = '"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Heiti SC","Noto Sans CJK SC",sans-serif';
 const _cjkCache = new Map();
 function cjkBitmap(ch, size){
@@ -467,7 +467,7 @@ function drawArcadeMenu(){
     w += gw;
   }
   const off = Math.floor(ARCADE.t * 42) % w;
-  oc.save(); oc.beginPath(); oc.rect(0, 384, OX, 28); oc.clip();
+  oc.save(); oc.beginPath(); oc.rect(0, 392, OX, 34); oc.clip();
   for (let k = -1; k < 2; k++){
     const bx = k * w - off;
     for (const it of glyphs){
@@ -476,7 +476,7 @@ function drawArcadeMenu(){
       const gx = bx + it.gx;
       if (ch === '*'){                                              // 分隔符画成三点, 比字更轻
         oc.fillStyle = 'rgba(248,160,40,.55)';
-        for (let d = 0; d < 3; d++) oc.fillRect(gx + 2 + d * 3, 401, 2, 2);
+        for (let d = 0; d < 3; d++) oc.fillRect(gx + 2 + d * 3, 407, 2, 2);
         continue;
       }
       if (it.cj){
@@ -493,7 +493,7 @@ function drawArcadeMenu(){
       const gl = FONT5X7[ch]; if (!gl) continue;
       oc.fillStyle = PAL[10];
       for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++)
-        if (gl[r] & (16 >> c)) oc.fillRect(gx + c * 2, 394 + r * 2, 2, 2);
+        if (gl[r] & (16 >> c)) oc.fillRect(gx + c * 2, 400 + r * 2, 2, 2);
     }
   }
   oc.restore();
