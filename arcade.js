@@ -338,23 +338,59 @@ function drawArcadeIcon(id, x, y, on){
   const c = on ? 1 : 0.45;
   oc.globalAlpha = c;
   if (id === 'tank'){
-    oc.fillStyle = PAL[13]; oc.fillRect(x + 6, y + 8, 20, 18);
-    oc.fillStyle = PAL[12]; oc.fillRect(x + 6, y + 8, 20, 3); oc.fillRect(x + 6, y + 23, 20, 3);
-    oc.fillStyle = PAL[10]; oc.fillRect(x + 14, y + 2, 4, 8);
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 9, y + 13, 5, 5); oc.fillRect(x + 18, y + 13, 5, 5);
+    // 炮管 + 炮口
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 14, y + 1, 5, 9);
+    oc.fillStyle = PAL[2]; oc.fillRect(x + 15, y + 2, 3, 8);
+    oc.fillStyle = PAL[3]; oc.fillRect(x + 15, y + 2, 1, 7);
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 14, y + 1, 5, 2);
+    // 两侧履带 + 齿纹
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 1, y + 8, 8, 22); oc.fillRect(x + 23, y + 8, 8, 22);
+    oc.fillStyle = PAL[1]; oc.fillRect(x + 2, y + 9, 6, 20); oc.fillRect(x + 24, y + 9, 6, 20);
+    oc.fillStyle = PAL[2];
+    for (let r = 0; r < 5; r++){ oc.fillRect(x + 2, y + 11 + r * 4, 6, 1); oc.fillRect(x + 24, y + 11 + r * 4, 6, 1); }
+    // 车体: 深绿块 + 顶部受光 + 底部阴影
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 8, y + 9, 16, 21);
+    oc.fillStyle = PAL[12]; oc.fillRect(x + 9, y + 10, 14, 19);
+    oc.fillStyle = PAL[13]; oc.fillRect(x + 9, y + 10, 14, 3);
+    oc.fillStyle = PAL[1]; oc.fillRect(x + 9, y + 26, 14, 3);
+    // 炮塔
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 11, y + 11, 10, 10);
+    oc.fillStyle = PAL[13]; oc.fillRect(x + 12, y + 12, 8, 8);
+    oc.fillStyle = PAL[12]; oc.fillRect(x + 12, y + 18, 8, 2);
+  } else if (id === 'snake'){
+    // 食物
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 3, y + 6, 6, 6);
+    oc.fillStyle = PAL[8]; oc.fillRect(x + 4, y + 7, 4, 4);
+    // 蛇身: 底排三段 + 右侧两段折上来
+    oc.fillStyle = PAL[0];
+    const seg = [[5, 20], [11, 20], [17, 20], [17, 14], [17, 8]];
+    for (const s of seg) oc.fillRect(x + s[0] - 1, y + s[1] - 1, 7, 7);
+    oc.fillStyle = PAL[12];
+    for (const s of seg) oc.fillRect(x + s[0], y + s[1], 5, 5);
+    oc.fillStyle = PAL[13];
+    for (const s of seg) oc.fillRect(x + s[0], y + s[1], 5, 2);
+    // 头: 大一号 + 眼睛
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 16, y + 2, 10, 9);
+    oc.fillStyle = PAL[13]; oc.fillRect(x + 17, y + 3, 8, 7);
+    oc.fillStyle = PAL[13]; oc.fillRect(x + 17, y + 3, 8, 2);
+    oc.fillStyle = PAL[4]; oc.fillRect(x + 19, y + 5, 2, 2); oc.fillRect(x + 22, y + 5, 2, 2);
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 20, y + 5, 1, 1); oc.fillRect(x + 23, y + 5, 1, 1);
+    oc.fillStyle = PAL[8]; oc.fillRect(x + 20, y + 9, 3, 1);   // 舌头
   } else if (id === 'poker'){
-    // 后牌: 红背 + 白边
-    oc.fillStyle = PAL[8]; oc.fillRect(x + 2, y + 3, 14, 20);
-    oc.fillStyle = PAL[3]; oc.fillRect(x + 4, y + 5, 10, 16);
+    // 后牌: 黑描边 + 浅灰内衬 + 红背 + 背面斜纹
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 1, y + 3, 16, 22);
+    oc.fillStyle = PAL[3]; oc.fillRect(x + 2, y + 4, 14, 20);
+    oc.fillStyle = PAL[8]; oc.fillRect(x + 3, y + 5, 12, 18);
+    oc.fillStyle = PAL[3];
+    for (let r = 0; r < 3; r++) oc.fillRect(x + 5, y + 8 + r * 5, 8, 2);
+    // 前牌: 2px 黑边 + 纯白牌面 + 红方块牌点
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 11, y + 6, 21, 26);
+    oc.fillStyle = PAL[4]; oc.fillRect(x + 13, y + 8, 17, 22);
+    oc.fillStyle = PAL[1]; oc.fillRect(x + 13, y + 8, 17, 1);       // 顶部一道浅阴影, 让白面不糊成一片
+    // 菱形牌点: 7 行阶梯, 实心
     oc.fillStyle = PAL[8];
-    for (let r = 0; r < 3; r++) oc.fillRect(x + 6, y + 8 + r * 4, 6, 2);
-    // 前牌: 白面 + 黑边 + 红方块
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 14, y + 8, 15, 21);
-    oc.fillStyle = PAL[4]; oc.fillRect(x + 15, y + 9, 13, 19);
-    oc.fillStyle = PAL[8];
-    oc.fillRect(x + 21, y + 15, 2, 2);
-    oc.fillRect(x + 19, y + 17, 6, 2);
-    oc.fillRect(x + 21, y + 19, 2, 2);
+    const dw = [1, 3, 5, 7, 5, 3, 1];
+    for (let r = 0; r < 7; r++) oc.fillRect(x + 21 - ((dw[r] - 1) >> 1), y + 16 + r, dw[r], 1);
   } else {
     oc.fillStyle = PAL[8]; oc.fillRect(x + 12, y + 4, 8, 8);
     oc.fillStyle = PAL[13];
