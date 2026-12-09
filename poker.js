@@ -858,12 +858,13 @@ const PKR = (() => {
     oc.fillStyle = 'rgba(34,224,255,.40)';
     for (const [rx, ry] of [[104, 70], [424, 70], [104, 282], [424, 282]]) oc.fillRect(rx, ry, 3, 3);
 
-    // 顶栏: 一条压暗的信息带, 与台面分层
-    oc.fillStyle = 'rgba(4,10,16,.72)'; oc.fillRect(0, 0, OX, 24);
-    oc.fillStyle = 'rgba(34,224,255,.16)'; oc.fillRect(0, 24, OX, 1);
-    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 10, 8, 1, 2, 'left');
-    drawText(oc, STREETS[Math.min(street, 3)], 0, 8, 1, isNet ? 15 : 4, 'center');
-    if (isNet) drawText(oc, 'ROOM ' + U.code, 440, 6, 1, 15, 'left');
+    // 顶栏: 一条压暗的信息带, 与台面分层 (机台边框会压住顶部约 4px, 内容整体下沉)
+    oc.fillStyle = 'rgba(4,10,16,.72)'; oc.fillRect(0, 0, OX, 28);
+    oc.fillStyle = 'rgba(34,224,255,.16)'; oc.fillRect(0, 28, OX, 1);
+    drawChipStack(7, 21, 2);
+    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 24, 13, 1, 2, 'left');
+    drawText(oc, STREETS[Math.min(street, 3)], 0, 13, 1, isNet ? 15 : 4, 'center');
+    if (isNet) drawText(oc, 'ROOM ' + U.code, 440, 13, 1, 15, 'left');
     // 按钮位
     const bp = POS[viewOf(isNet ? U.button : (H ? H.button : 0))] || POS[0];
     oc.fillStyle = YEL;
