@@ -170,6 +170,14 @@ wss.on('connection', (ws) => {
     const room = meta.room;
     if (!room) return;
 
+    /* --- 客户端诊断采样: 追加到 _dbg.log --- */
+    if (m.k === 'dbg') {
+      try {
+        fs.appendFileSync(path.join(__dirname, '_dbg.log'), JSON.stringify({ t: Date.now(), side: m.side, d: m.d }) + '\n');
+      } catch (e) {}
+      return;
+    }
+
     /* --- 输入 --- */
     if (m.k === 'i') {
       if (!room.started || !room.state) return;

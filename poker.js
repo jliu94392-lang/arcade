@@ -410,6 +410,7 @@ const PKR = (() => {
     roomN: 0, inHand: false,
     // 对局本地镜像 (只含自己的底牌)
     n: 0, hole: [], chips: [0, 0, 0, 0], bet: [0, 0, 0, 0],
+    street: 0,
     board: [], toAct: -1, over: false, result: null, button: 0,
     off: [false, false, false, false], auto: [false, false, false, false],
     reC: 0, lastEvT: 0,
@@ -441,7 +442,7 @@ const PKR = (() => {
   }
 
   function resetHandView(){
-    U.board = []; U.bet = [0, 0, 0, 0]; U.toAct = -1; U.over = false; U.result = null;
+    U.board = []; U.bet = [0, 0, 0, 0]; U.toAct = -1; U.over = false; U.result = null; U.street = 0;
     U.auto = [false, false, false, false]; U.lastEvT = performance.now();
   }
 
@@ -490,6 +491,7 @@ const PKR = (() => {
       case 'ps':
         U.lastEvT = performance.now();
         U.board = m.board.slice(); U.potNow = m.pot;
+        if (typeof m.street === 'number') U.street = m.street;
         if (m.chips) U.chips = m.chips.slice();
         if (typeof m.toAct === 'number') U.toAct = m.toAct;
         U.bet = [0, 0, 0, 0];
@@ -756,7 +758,7 @@ const PKR = (() => {
     const chips = isNet ? U.chips : S.chips;
     const bets = isNet ? U.bet : (H ? H.players.map(P => P.bet) : [0, 0, 0, 0]);
     const board = isNet ? U.board : (H ? H.board : []);
-    const street = H ? H.street : 0;
+    const street = isNet ? U.street : (H ? H.street : 0);
     const pot = isNet ? (U.potNow != null ? U.potNow : uMaxBet()) : (H ? livePot(H) : 0);
     const maxBet = isNet ? uMaxBet() : (H ? H.toMatch : 0);
     const toAct = isNet ? U.toAct : (H && !H.over ? H.toAct : -1);
@@ -772,7 +774,7 @@ const PKR = (() => {
     // 顶栏
     drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 8, 6, 1, 2, 'left');
     drawText(oc, STREETS[Math.min(street, 3)], 0, 6, 1, isNet ? 15 : 4, 'center');
-    if (isNet) drawText(oc, 'ROOM ' + U.code, 522, 6, 1, 15, 'left');
+    if (isNet) drawText(oc, 'ROOM ' + U.code, 440, 6, 1, 15, 'left');
     // 按钮位
     const bp = POS[viewOf(isNet ? U.button : (H ? H.button : 0))] || POS[0];
     oc.fillStyle = YEL;

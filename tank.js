@@ -2620,10 +2620,11 @@ const NET = (function () {
     simT: 0,           // 渲染时间轴(ms)，单调推进
     newestT: 0,        // 收到的最新服务器帧时间
     delay: 80,         // 自适应插值缓冲(ms)
+    tr: [],            // 诊断采样
     fps: 60,           // 平滑后的实际帧率
     lat: [],           // 到达抖动采样
     gap: [],           // 到达间隔采样
-    pred: { on: false, x: 0, y: 0, dir: 0, ex: 0, ey: 0, bx: 0, by: 0, boost: false, frozen: false },
+    pred: { on: false, x: 0, y: 0, dir: 0, ex: 0, ey: 0, fx: 0, fy: 0, sx: 0, sy: 0, boost: false, frozen: false },
     lastAt: 0,
     oppOff: false,
     peerRem: false,
@@ -2878,7 +2879,8 @@ const NET = (function () {
     if (!me[4]) { o.on = false; return; }
     o.frozen = me[7] > 0;
     o.boost = me[6] > 0;
-    if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.ex = 0; o.ey = 0; o.bx = 0; o.by = 0; return; }
+    o.sx = me[0]; o.sy = me[1];   // 服务器权威坐标, 诊断用
+    if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.ex = 0; o.ey = 0; o.fx = 0; o.fy = 0; return; }
     const ex = me[0] - o.x, ey = me[1] - o.y;
     const ad = Math.abs(ex) + Math.abs(ey);
     if (ad > 60) {
@@ -2898,10 +2900,20 @@ const NET = (function () {
     if (!o.on || U.st !== 'play') return;
     const k = Math.pow(0.05, dt);       // 误差平滑收敛, 不做瞬移
     o.ex *= k; o.ey *= k;
+    // 转向吸附的视觉补偿: 吸附是瞬时跳一格的, 直接画出来就是"闪现"; 用几十毫秒滑过去
+    const kf = Math.pow(0.004, dt);
+    o.fx *= kf; o.fy *= kf;
+    if (Math.abs(o.fx) < 0.15) o.fx = 0;
+    if (Math.abs(o.fy) < 0.15) o.fy = 0;
     if (o.frozen) return;
     const d = readDir();
     if (d < 0) return;
-    if (d !== o.dir) { o.dir = d; pAlign(o, d); }
+    if (d !== o.dir) {
+      o.dir = d;
+      const px = o.x, py = o.y;
+      pAlign(o, d);
+      o.fx += px - o.x; o.fy += py - o.y;   // 记下跳变量, 画面慢慢补
+    }
     let rem = P_SPEED * (o.boost ? 1.55 : 1) * dt;
     const dx = PDIRX[d], dy = PDIRY[d];
     let guard = 0;
@@ -3057,8 +3069,8 @@ const NET = (function () {
     if (s && U.pred.on) {
       const me = (U.side === 2) ? P2 : P;
       if (me && me.alive) {
-        me.x = U.pred.x + U.pred.ex;
-        me.y = U.pred.y + U.pred.ey;
+        me.x = U.pred.x + U.pred.fx;
+        me.y = U.pred.y + U.pred.fy;
         me.dir = U.pred.dir;
       }
     }
@@ -3204,9 +3216,31 @@ const NET = (function () {
     }
     // 键盘持续状态 -> 输入发送
     sendInput();
-    if (U.st === 'play' || U.st === 'result') {
-      updateParts(dt);
-    }
+    if (U.st === 'play') { traceSample(); updateParts(dt); }
+  }
+
+  // ---- 诊断: 记录每帧"实际画出来的坐标", 按 P 上传给服务器落盘 ----
+  function traceSample() {
+    if (!U.tr) return;
+    if (!U.tr0) U.tr0 = performance.now();
+    const o = U.pred;
+    U.tr.push([
+      Math.round(performance.now() - U.tr0),      // 0 相对时间
+      Math.round(P.x * 10) / 10, Math.round(P.y * 10) / 10,      // 1,2 绿车画在哪
+      Math.round((P2 ? P2.x : 0) * 10) / 10, Math.round((P2 ? P2.y : 0) * 10) / 10, // 3,4 红车画在哪
+      Math.round(U.simT),                           // 5 渲染时间轴
+      Math.round(U.delay),                          // 6 缓冲
+      Math.round(o.sx * 10) / 10, Math.round(o.sy * 10) / 10,     // 7,8 我方服务器坐标
+      Math.round(o.x * 10) / 10, Math.round(o.y * 10) / 10,       // 9,10 预测坐标
+    ]);
+    if (U.tr.length > 420) U.tr.shift();
+  }
+
+  function dumpTrace() {
+    if (!U.tr || !U.tr.length) return;
+    send({ k: 'dbg', side: U.side, d: U.tr.slice(-420) });
+    U.tr = [];
+    U.tr0 = 0;
   }
 
   function draw() {
@@ -3288,6 +3322,7 @@ const NET = (function () {
     }
 
     if (U.st === 'play') {
+      if (k === 'p' || k === 'P') { dumpTrace(); return; }
       if (k === 'Escape') { send({ k: 'leave' }); exitToTitle(); }
       return;
     }
