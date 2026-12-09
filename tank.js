@@ -908,6 +908,9 @@ function fire(t, isPlayer){
     });
   }
   t.fireT = isPlayer ? 0.45 : (info.fire || 1);
+  // 开完枪短暂锁住转向: 否则刚打出去的子弹还在飞, 车身已经转向,
+  // 看上去就成了"车头朝上、子弹从侧面横着飞"
+  if (!isPlayer) t.turnCd = Math.max(t.turnCd || 0, 0.3);
   FX.push({ x: mx, y: my, age: 0, dur: 0.06, mz: true });   // 枪口闪光 60ms
   SFX.shoot();
   return true;

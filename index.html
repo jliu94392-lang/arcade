@@ -651,7 +651,7 @@
         cx.beginPath(); cx.rect(24, yTop, 293, yBot - yTop); cx.clip();
         if (window.I18N && I18N.hasCJK(str)){
           // 中文: 20px 位图按 1px 块铺, 高度正好塞进牙齿开口
-          const cellW = 23, twc = str.length * cellW - 3, xc = Math.round((W - twc) / 2), yc = 17;
+          const cellW = 23, twc = str.length * cellW - 3, xc = Math.round((W - twc) / 2), yc = 20;
           for (let i = 0; i < str.length; i++){
             const b = cjkBitmap(str[i], 20);
             if (!b) continue;
