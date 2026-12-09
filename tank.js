@@ -3025,10 +3025,14 @@ const NET = (function () {
   function drawPlay(now) {
     const s = pickSnap();
     if (s) applySnap(s);
-    if (s && U.pred.on && P.alive) {
-      P.x = U.pred.x + U.pred.ex;
-      P.y = U.pred.y + U.pred.ey;
-      P.dir = U.pred.dir;
+    // 只有"我这台坦克"才吃本地预测：房主是 P(绿), 加入者是 P2(红)
+    if (s && U.pred.on) {
+      const me = (U.side === 2) ? P2 : P;
+      if (me && me.alive) {
+        me.x = U.pred.x + U.pred.ex;
+        me.y = U.pred.y + U.pred.ey;
+        me.dir = U.pred.dir;
+      }
     }
     if (s) {
       const dx = Math.abs(P.x - _lx);
@@ -3067,9 +3071,12 @@ const NET = (function () {
     // 我方标识
     drawText610(oc, U.side === 1 ? 'P1' : 'P2', 448, 400, 2, U.side === 1 ? 2 : 8);
     if (HUD) {
-      drawText(oc, 'X' + Math.round(P.x) + ' Y' + Math.round(P.y), 8, 394, 1, 10, 'left');
+      const myT = (U.side === 2 && P2) ? P2 : P;
+      drawText(oc, 'X' + Math.round(myT.x) + ' Y' + Math.round(myT.y) + ' S' + U.side, 8, 394, 1, 10, 'left');
       drawText(oc, 'D' + Math.round(U.delay) + ' E' + Math.round((U.newestT - U.delay) - U.simT) + ' N' + U.buf.length, 8, 404, 1, 11, 'left');
       drawText(oc, 'J' + _mj.toFixed(2) + ' T' + Math.round(U.simT % 10000), 8, 414, 1, 8, 'left');
+      const lt = U.buf.length ? U.buf[U.buf.length - 1].s : null;
+      if (lt && lt.p) drawText(oc, 'G' + Math.round(lt.p[1][0]) + ',' + Math.round(lt.p[1][1]) + ' R' + Math.round(lt.p[2][0]) + ',' + Math.round(lt.p[2][1]), 8, 424, 1, 10, 'left');
     }
     // 我方标注
     if (U.oppOff) {
