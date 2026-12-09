@@ -462,7 +462,7 @@ function drawArcadeMenu(){
   let w = 0;
   for (const ch of msg){
     const cj = /[\u3400-\u4dbf\u4e00-\u9fff]/.test(ch);
-    const gw = cj ? BAR_CJK + 2 : 12;
+    const gw = cj ? BAR_CJK + 6 : 12;   // 汉字方块感重, 多留 6px 字距才和英文的疏朗节奏对得上
     glyphs.push({ ch, cj, gx: w, gw });
     w += gw;
   }
