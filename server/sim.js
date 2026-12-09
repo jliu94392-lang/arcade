@@ -135,14 +135,16 @@ function snapAgainst(st, t, dir) {
     const c = Math.floor((t.x + TANK) / CELL);
     t.x = clamp(c * CELL - TANK, 0, W - TANK);
   } else if (dir === 3) {
+    // 向左: 左边缘贴住本格左边界(不能推到下一格, 否则整格回弹)
     const c = Math.floor(t.x / CELL);
-    t.x = clamp((c + 1) * CELL, 0, W - TANK);
+    t.x = clamp(c * CELL, 0, W - TANK);
   } else if (dir === 2) {
     const r = Math.floor((t.y + TANK) / CELL);
     t.y = clamp(r * CELL - TANK, 0, H - TANK);
   } else {
+    // 向上: 上边缘贴住本格上边界
     const r = Math.floor(t.y / CELL);
-    t.y = clamp((r + 1) * CELL, 0, H - TANK);
+    t.y = clamp(r * CELL, 0, H - TANK);
   }
 }
 
