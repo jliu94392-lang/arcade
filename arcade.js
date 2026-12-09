@@ -138,8 +138,8 @@ function drawText(ctx, str, x, y, sc, col, align, outCol = 0){
 // 得到硬边像素字, 再按 sc 放大, 观感和旁边的英文字是同一套。
 const CJK_SIZE = 22;                      // 主菜单大字号
 const CJK_SMALL = 14;                     // 游戏内小字号
-const BAR_CJK = 12;                       // 底部滚动条: 比正文再小一号, 与 2px 英文块视觉等重
-const BAR_CJK_Y = 396;                    // 12px 字落在英文 394~408 的同一基线上
+const BAR_CJK = 14;                       // 底部滚动条: 与英文 2px 块等高, 靠字距平衡密度
+const BAR_CJK_Y = 394;                    // 14px 字底与英文 394~408 的下缘齐平
 const CJK_FAMILY = '"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Heiti SC","Noto Sans CJK SC",sans-serif';
 const _cjkCache = new Map();
 function cjkBitmap(ch, size){
