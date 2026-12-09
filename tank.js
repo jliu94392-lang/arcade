@@ -2733,8 +2733,9 @@ const NET = (function () {
           if (U.gap.length >= 10) {
             const g = U.gap.slice().sort((x, y) => x - y);
             const dev = Math.max(Math.abs(g[0] - TICK_MS_C), Math.abs(g[g.length - 1] - TICK_MS_C));
-            const want = Math.max(60, Math.min(170, 45 + dev * 1.4));
-            U.delay += (want - U.delay) * 0.10;
+            const want = Math.max(60, Math.min(260, 45 + dev * 1.4));
+            // 缓冲涨得快、落得慢: 一旦链路抖起来先把余量加上, 稳定了再慢慢收回来
+            U.delay += (want - U.delay) * (want > U.delay ? 0.25 : 0.02);
           }
         }
         U.lastAt = at;
@@ -2933,12 +2934,8 @@ const NET = (function () {
     const target = U.simT;
     const li = buf.length - 1;
     if (target >= buf[li].t && buf.length >= 2) {
-      // 追上最新帧后不要卡住等下一帧(会一顿一顿), 用最后两帧的速度线性外推, 最多 2 帧(约 66ms)
-      const a0 = buf[li - 1], b0 = buf[li];
-      const sp0 = Math.max(1, b0.t - a0.t);
-      let k0 = (target - b0.t) / sp0;
-      if (k0 > 1) k0 = 1;   // 最多外推 1 帧, 避免外推过头又被新快照拉回来(来回抽)
-      return lerpSnap(a0.s, b0.s, 1 + k0);
+      // 数据断流(隧道抖动): 停在最后一帧, 不要外推 —— 外推过头再被真值拉回来就是来回闪
+      return buf[li].s;
     }
     let i = 0;
     while (i < buf.length - 2 && buf[i + 1].t <= target) i++;
@@ -3207,6 +3204,10 @@ const NET = (function () {
       }
     } else if (U.simT) {
       U.simT += dt * 1000;
+    }
+    // 播放头已经贴到最新帧 = 缓冲不够, 立刻加余量(链路抖动时最有效)
+    if (U.newestT && U.simT > U.newestT - TICK_MS_C * 1.5) {
+      U.delay = Math.min(260, U.delay + 400 * dt);
     }
     predStep(dt);
     // 联机模式下特效没人推进, 必须在这里老化, 否则爆炸/火花会永远留在原地
