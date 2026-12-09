@@ -2717,7 +2717,7 @@ const NET = (function () {
         if (U.lat.length >= 12) {
           let lo = Infinity, hi = -Infinity;
           for (const v of U.lat) { if (v < lo) lo = v; if (v > hi) hi = v; }
-          const want = Math.max(180, Math.min(460, (hi - lo) * 1.2 + 110));
+          const want = Math.max(110, Math.min(460, (hi - lo) * 1.2 + 80));
           U.delay += (want - U.delay) * 0.08;
         }
         if (!U.simT) U.simT = st - U.delay;
