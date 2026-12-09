@@ -928,7 +928,7 @@ const PKR = (() => {
     oc.fillStyle = 'rgba(34,224,255,.18)'; oc.fillRect(0, 376, OX, 1);
 
     drawMyCards(true);
-    drawText(oc, 'HOLE', 88, 400, 1, 2, 'left');
+    drawText(oc, 'HOLE', 88, 386, 1, 2, 'left');
     drawText(oc, 'A/D SIZE - UP/DN PICK - ENTER', 340, 380, 1, 1, 'left');
 
     if (!acting){

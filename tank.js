@@ -1022,7 +1022,10 @@ function spawnEnemy(){
     x: sx, y: sy,
     dir: 2, speed: info.speed, type: tp, color: info.color, hp: info.hp,
     aiT: 0, fireT: 0.8 + Math.random(), spawnT: 1.2, invuln: 0.6, stuckT: 0, turnCd: 0,
-    wantBase: false, isPlayer: false,
+    // 性格: 免得所有敌车像同一个程序跑出来的 —— 有的爱追、有的爱绕, 有的反应快有的磨蹭
+    aggr: 0.35 + Math.random() * 0.9,        // 追击倾向
+    pace: 0.7 + Math.random() * 0.7,         // 停顿/冷却的整体倍率
+    wantBase: Math.random() < 0.2, isPlayer: false,
   });
   return true;
 }
