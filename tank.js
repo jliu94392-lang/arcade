@@ -2731,8 +2731,8 @@ const NET = (function () {
           if (U.gap.length >= 10) {
             const g = U.gap.slice().sort((x, y) => x - y);
             const dev = Math.max(Math.abs(g[0] - TICK_MS_C), Math.abs(g[g.length - 1] - TICK_MS_C));
-            const want = Math.max(90, Math.min(300, 70 + dev * 1.3));
-            U.delay += (want - U.delay) * 0.12;
+            const want = Math.max(100, Math.min(220, 80 + dev * 1.4));
+            U.delay += (want - U.delay) * 0.04;
           }
         }
         U.lastAt = at;
@@ -2813,8 +2813,16 @@ const NET = (function () {
     }
     for (let i = 0; i < b.b.length; i++) {
       const Bb = b.b[i];
-      const A = a.b[i];
-      if (A && A[3] === Bb[3]) {
+      // 子弹配对: 按 阵营+方向+最近距离 找上一帧的同一颗, 否则数量变化时会"借尸还魂"跳到别处
+      let bi = -1, bd = 1e9;
+      for (let j = 0; j < a.b.length; j++) {
+        const A2 = a.b[j];
+        if (A2[3] !== Bb[3] || A2[2] !== Bb[2]) continue;
+        const d = Math.abs(A2[0] - Bb[0]) + Math.abs(A2[1] - Bb[1]);
+        if (d < bd) { bd = d; bi = j; }
+      }
+      if (bi >= 0 && bd < 64) {
+        const A = a.b[bi];
         out.b.push([A[0] + (Bb[0] - A[0]) * k, A[1] + (Bb[1] - A[1]) * k, Bb[2], Bb[3]]);
       } else {
         out.b.push([Bb[0], Bb[1], Bb[2], Bb[3]]);
@@ -2868,10 +2876,16 @@ const NET = (function () {
     if (!me) return;
     if (!me[4]) { o.on = false; return; }
     o.frozen = me[7] > 0;
+    o.boost = me[6] > 0;
     if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.ex = 0; o.ey = 0; return; }
     const ex = me[0] - o.x, ey = me[1] - o.y;
     if (Math.abs(ex) + Math.abs(ey) > 70) { o.x = me[0]; o.y = me[1]; o.ex = 0; o.ey = 0; }
-    else { o.ex = ex; o.ey = ey; }
+    else {
+      // 误差收敛到推演状态里(而不是每帧赋给渲染偏移), 否则 30Hz 的快照会让画面出现锯齿状抖动
+      o.x += ex * 0.25;
+      o.y += ey * 0.25;
+      o.ex = 0; o.ey = 0;
+    }
   }
 
   function predStep(dt) {
@@ -2883,7 +2897,7 @@ const NET = (function () {
     const d = readDir();
     if (d < 0) return;
     if (d !== o.dir) { o.dir = d; pAlign(o, d); }
-    let rem = P_SPEED * dt;
+    let rem = P_SPEED * (o.boost ? 1.55 : 1) * dt;
     const dx = PDIRX[d], dy = PDIRY[d];
     let guard = 0;
     while (rem > 0.0001 && guard++ < 32) {
@@ -3076,7 +3090,7 @@ const NET = (function () {
       drawText(oc, 'D' + Math.round(U.delay) + ' E' + Math.round((U.newestT - U.delay) - U.simT) + ' N' + U.buf.length, 8, 404, 1, 11, 'left');
       drawText(oc, 'J' + _mj.toFixed(2) + ' T' + Math.round(U.simT % 10000), 8, 414, 1, 8, 'left');
       const lt = U.buf.length ? U.buf[U.buf.length - 1].s : null;
-      if (lt && lt.p) drawText(oc, 'G' + Math.round(lt.p[1][0]) + ',' + Math.round(lt.p[1][1]) + ' R' + Math.round(lt.p[2][0]) + ',' + Math.round(lt.p[2][1]), 8, 424, 1, 10, 'left');
+      if (lt && lt.p) drawText(oc, 'dG' + Math.round(P.x) + ',' + Math.round(P.y) + ' dR' + Math.round(P2 ? P2.x : 0) + ',' + Math.round(P2 ? P2.y : 0), 8, 424, 1, 10, 'left');
     }
     // 我方标注
     if (U.oppOff) {
@@ -3159,13 +3173,19 @@ const NET = (function () {
       if (err > 1200) {
         U.simT = target;
       } else {
-        const rate = 1 + Math.max(-0.85, Math.min(0.25, err / 260));
+        // 只在 ±18% 内调速: 原来 ±85%/-25% 会让画面速度忽快忽慢, 看起来就是抽帧
+        const rate = 1 + Math.max(-0.18, Math.min(0.18, err / 300));
         U.simT += dt * 1000 * rate;
       }
     } else if (U.simT) {
       U.simT += dt * 1000;
     }
     predStep(dt);
+    // 联机模式下特效没人推进, 必须在这里老化, 否则爆炸/火花会永远留在原地
+    for (let i = FX.length - 1; i >= 0; i--) {
+      FX[i].age += dt;
+      if (FX[i].age >= FX[i].dur) FX.splice(i, 1);
+    }
     // 键盘持续状态 -> 输入发送
     sendInput();
     if (U.st === 'play' || U.st === 'result') {
