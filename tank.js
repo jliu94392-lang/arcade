@@ -2604,7 +2604,7 @@ ARCADE.register({
 const NET = (function () {
   'use strict';
 
-  const TICK_MS_C = 1000 / 30;   // 与服务端 tick 一致
+  const TICK_MS_C = 1000 / 60;   // 与服务端 tick 一致 (60Hz)
   const NET_DELAY = 200;        // 插值缓冲基线(ms)
 
   const U = {
@@ -2619,7 +2619,8 @@ const NET = (function () {
     t: 0,
     simT: 0,           // 渲染时间轴(ms)，单调推进
     newestT: 0,        // 收到的最新服务器帧时间
-    delay: 110,        // 自适应插值缓冲(ms)
+    delay: 80,         // 自适应插值缓冲(ms)
+    fps: 60,           // 平滑后的实际帧率
     lat: [],           // 到达抖动采样
     gap: [],           // 到达间隔采样
     pred: { on: false, x: 0, y: 0, dir: 0, ex: 0, ey: 0, bx: 0, by: 0, boost: false, frozen: false },
@@ -2731,14 +2732,14 @@ const NET = (function () {
           if (U.gap.length >= 10) {
             const g = U.gap.slice().sort((x, y) => x - y);
             const dev = Math.max(Math.abs(g[0] - TICK_MS_C), Math.abs(g[g.length - 1] - TICK_MS_C));
-            const want = Math.max(100, Math.min(260, 80 + dev * 1.4));
+            const want = Math.max(60, Math.min(170, 45 + dev * 1.4));
             U.delay += (want - U.delay) * 0.10;
           }
         }
         U.lastAt = at;
         if (!U.simT) U.simT = st - U.delay;
         U.buf.push({ t: st, s: m });
-        if (U.buf.length > 45) U.buf.shift();
+        if (U.buf.length > 90) U.buf.shift();
         predSync(m);
         if (m.over) { U.over = true; U.winner = m.w; }
         break;
@@ -2802,7 +2803,7 @@ const NET = (function () {
   }
 
   function lerpSnap(a, b, k) {
-    const out = { g: b.g, p: {}, b: [], i: b.i, over: b.over, w: b.w };
+    const out = { g: b.g || a.g, p: {}, b: [], i: b.i, over: b.over, w: b.w };
     for (const id of [1, 2]) {
       const A = a.p[id], Bb = b.p[id];
       out.p[id] = [
@@ -2939,7 +2940,7 @@ const NET = (function () {
 
   function applySnap(s) {
     if (!s) return;
-    if (U.sig !== s.g) { U.sig = s.g; setGridStr(s.g); }
+    if (s.g && U.sig !== s.g) { U.sig = s.g; setGridStr(s.g); }
     const a = s.p[1], b = s.p[2];
     P.x = a[0]; P.y = a[1]; P.dir = a[2];
     G.lives = a[3]; P.alive = !!a[4]; P.shield = a[5]; P.invuln = a[5];
@@ -3101,7 +3102,7 @@ const NET = (function () {
       const myT = (U.side === 2 && P2) ? P2 : P;
       drawText(oc, 'X' + Math.round(myT.x) + ' Y' + Math.round(myT.y) + ' S' + U.side, 8, 394, 1, 10, 'left');
       drawText(oc, 'D' + Math.round(U.delay) + ' E' + Math.round((U.newestT - U.delay) - U.simT) + ' N' + U.buf.length, 8, 404, 1, 11, 'left');
-      drawText(oc, 'J' + _mj.toFixed(2) + ' T' + Math.round(U.simT % 10000), 8, 414, 1, 8, 'left');
+      drawText(oc, 'J' + _mj.toFixed(2) + ' F' + Math.round(U.fps) + ' T' + Math.round(U.simT % 10000), 8, 414, 1, 8, 'left');
       const lt = U.buf.length ? U.buf[U.buf.length - 1].s : null;
       if (lt && lt.p) drawText(oc, 'dG' + Math.round(P.x) + ',' + Math.round(P.y) + ' dR' + Math.round(P2 ? P2.x : 0) + ',' + Math.round(P2 ? P2.y : 0), 8, 424, 1, 10, 'left');
     }
@@ -3179,6 +3180,7 @@ const NET = (function () {
 
   function update(dt) {
     U.t += dt;
+    U.fps += ((1 / Math.max(dt, 0.0001)) - U.fps) * 0.05;   // 平滑后的实际帧率
     // 渲染时钟只前进：落后加速追、超前减速等帧，永不回退（最多短暂停顿）
     if (U.simT && U.newestT) {
       const target = U.newestT - U.delay;

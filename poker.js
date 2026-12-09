@@ -747,7 +747,11 @@ const PKR = (() => {
   function drawTable(){
     const isNet = U.st === 'play' || U.st === 'result';
     const n = isNet ? U.n : 4;
-    const POS = n >= 4 ? POS4 : n === 3 ? POS3 : POS2;
+    const base = n >= 4 ? POS4 : n === 3 ? POS3 : POS2;
+    // 联机: 自己的座位永远排在屏幕下方 (视角随座位旋转)
+    const myS = isNet ? (U.seat >= 0 ? U.seat : 0) : 0;
+    const POS = base.map((_, k) => base[(k + myS) % n]);
+    const viewOf = i => (i - myS + n) % n;
     const H = S.H;
     const chips = isNet ? U.chips : S.chips;
     const bets = isNet ? U.bet : (H ? H.players.map(P => P.bet) : [0, 0, 0, 0]);
@@ -770,7 +774,7 @@ const PKR = (() => {
     drawText(oc, STREETS[Math.min(street, 3)], 0, 6, 1, isNet ? 15 : 4, 'center');
     if (isNet) drawText(oc, 'ROOM ' + U.code, 522, 6, 1, 15, 'left');
     // 按钮位
-    const bp = POS[isNet ? U.button : (H ? H.button : 0)] || POS[0];
+    const bp = POS[viewOf(isNet ? U.button : (H ? H.button : 0))] || POS[0];
     oc.fillStyle = YEL;
     const bTop = bp[1] < 100;
     oc.fillRect(bp[0] + 82, bTop ? bp[1] + 40 : bp[1] + 6, 14, 8);
@@ -790,7 +794,7 @@ const PKR = (() => {
 
     // 座位
     for (let i = 0; i < n; i++){
-      const p = POS[i];
+      const p = POS[isNet ? viewOf(i) : i];
       const x = p[0], y = p[1];
       const isMe = isNet ? i === U.seat : i === 0;
       const off = isNet && U.off[i];
@@ -958,6 +962,7 @@ const PKR = (() => {
       case 'net': {
         if (U.st === 'play' || U.st === 'result'){
           drawTable();
+          if (U.st === 'play') drawActionBar();
           if (U.st === 'result') drawResult();
           if (U.err) drawText(oc, U.err, 0, 360, 1, 8, 'center');
         } else drawNetScreen();
@@ -1010,7 +1015,7 @@ const PKR = (() => {
         oc.fillStyle = PAL[1]; oc.fillRect(x, 180, 38, 52);
         oc.fillStyle = PAL[2]; oc.fillRect(x + 2, 182, 34, 48);
         const ch = U.input[i];
-        if (ch) drawText(oc, ch, x + 19, 192, 5, 10, 'center');
+        if (ch) drawText(oc, ch, x + 19 - 15, 192, 5, 10, 'left');
         else if (i === U.input.length && Math.floor(U.t * 4) % 2 === 0){ oc.fillStyle = YEL; oc.fillRect(x + 17, 222, 4, 4); }
       }
       if (U.err) drawText(oc, U.err, 0, 272, 2, 8, 'center');

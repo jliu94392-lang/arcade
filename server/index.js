@@ -16,7 +16,7 @@ process.on('unhandledRejection', (e) => { console.error('[reject]', e); });
 
 const ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT || 8732);
-const TICK_MS = 1000 / 30;
+const TICK_MS = 1000 / 60;
 const RECONNECT_MS = 10000;
 
 const MIME = {
@@ -246,6 +246,8 @@ function tickRooms() {
     if (!room.state.over) {
       sim.step(room.state, room.inputs, TICK_MS / 1000);
       const snap = sim.snapshot(room.state);
+      // 地图 169 字节没必要每帧都发: 只在砖墙变化时带上, 带宽省一半
+      if (room.lastG === snap.g) delete snap.g; else room.lastG = snap.g;
       broadcast(room, snap);
       room.state.events = [];
     } else if (!room.finishAt) {
