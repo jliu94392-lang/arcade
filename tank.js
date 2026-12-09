@@ -2621,6 +2621,8 @@ const NET = (function () {
     newestT: 0,        // 收到的最新服务器帧时间
     delay: 200,        // 自适应插值缓冲(ms)
     lat: [],           // 到达抖动采样
+    gap: [],           // 到达间隔采样
+    lastAt: 0,
     oppOff: false,
     peerRem: false,
     meRem: false,
@@ -2679,6 +2681,8 @@ const NET = (function () {
     U.newestT = 0;
     U.delay = 200;
     U.lat.length = 0;
+    U.gap.length = 0;
+    U.lastAt = 0;
     U.sig = '';
     U.over = false;
     U.winner = 0;
@@ -2711,15 +2715,19 @@ const NET = (function () {
         // 服务器 tick 作时间轴；渲染时间只单调前进，靠调速追帧，绝不倒退
         const st = (m.tk || 0) * TICK_MS_C;
         if (st > U.newestT) U.newestT = st;
-        // 到达抖动采样：时钟偏移是常数，首尾差即抖动幅度；缓冲深度平滑跟随
-        U.lat.push(performance.now() - st);
-        if (U.lat.length > 60) U.lat.shift();
-        if (U.lat.length >= 12) {
-          let lo = Infinity, hi = -Infinity;
-          for (const v of U.lat) { if (v < lo) lo = v; if (v > hi) hi = v; }
-          const want = Math.max(110, Math.min(460, (hi - lo) * 1.2 + 80));
-          U.delay += (want - U.delay) * 0.08;
+        // 抖动用"到达间隔"衡量：服务端 tick 偶有漂移，用 (到达-发送) 的极差会被漂移撑爆
+        const at = performance.now();
+        if (U.lastAt) {
+          U.gap.push(at - U.lastAt);
+          if (U.gap.length > 45) U.gap.shift();
+          if (U.gap.length >= 10) {
+            const g = U.gap.slice().sort((x, y) => x - y);
+            const dev = Math.max(Math.abs(g[0] - TICK_MS_C), Math.abs(g[g.length - 1] - TICK_MS_C));
+            const want = Math.max(110, Math.min(420, 90 + dev * 1.5));
+            U.delay += (want - U.delay) * 0.12;
+          }
         }
+        U.lastAt = at;
         if (!U.simT) U.simT = st - U.delay;
         U.buf.push({ t: st, s: m });
         if (U.buf.length > 45) U.buf.shift();
@@ -3052,7 +3060,7 @@ const NET = (function () {
       if (err > 1200) {
         U.simT = target;
       } else {
-        const rate = 1 + Math.max(-0.35, Math.min(0.35, err / 900));
+        const rate = 1 + Math.max(-0.85, Math.min(0.25, err / 260));
         U.simT += dt * 1000 * rate;
       }
     } else if (U.simT) {
