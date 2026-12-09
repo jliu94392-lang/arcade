@@ -20,9 +20,9 @@ const PKR = (() => {
   const STREETS = ['PREFLOP', 'FLOP', 'TURN', 'RIVER', 'SHOWDOWN'];
   const NAMES_AI = ['YOU', 'CPU 1', 'CPU 2', 'CPU 3'];
   // 座位面板位置 (530x440): 0下 1左 2上 3右
-  const POS4 = [[211, 302], [20, 178], [211, 34], [402, 178]];
+  const POS4 = [[211, 302], [20, 178], [211, 40], [402, 178]];
   const POS3 = [[211, 302], [20, 178], [402, 178]];
-  const POS2 = [[211, 302], [211, 34]];
+  const POS2 = [[211, 302], [211, 40]];
 
   // 玩法说明 (3 页): 目标与流程 / 操作 / 牌型大小
   const HELP = [
@@ -858,13 +858,14 @@ const PKR = (() => {
     oc.fillStyle = 'rgba(34,224,255,.40)';
     for (const [rx, ry] of [[104, 70], [424, 70], [104, 282], [424, 282]]) oc.fillRect(rx, ry, 3, 3);
 
-    // 顶栏: 一条压暗的信息带, 与台面分层 (机台边框会压住顶部约 4px, 内容整体下沉)
-    oc.fillStyle = 'rgba(4,10,16,.72)'; oc.fillRect(0, 0, OX, 28);
-    oc.fillStyle = 'rgba(34,224,255,.16)'; oc.fillRect(0, 28, OX, 1);
-    drawChipStack(7, 21, 2);
-    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 24, 13, 1, 2, 'left');
-    drawText(oc, STREETS[Math.min(street, 3)], 0, 13, 1, isNet ? 15 : 4, 'center');
-    if (isNet) drawText(oc, 'ROOM ' + U.code, 440, 13, 1, 15, 'left');
+    // 顶栏: 一条压暗的信息带 (机台边框会压掉顶部几像素, 内容整体下沉到 y=20)
+    oc.fillStyle = 'rgba(4,10,16,.72)'; oc.fillRect(0, 0, OX, 34);
+    oc.fillStyle = 'rgba(34,224,255,.16)'; oc.fillRect(0, 34, OX, 1);
+    drawChipStack(7, 28, 2);
+    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 24, 20, 1, 2, 'left');
+    const stName = (window.I18N ? (I18N.T(STREETS[Math.min(street, 3)]) || STREETS[Math.min(street, 3)]) : STREETS[Math.min(street, 3)]);
+    drawText(oc, STREETS[Math.min(street, 3)], Math.round((OX - textW(stName, 1)) / 2), 20, 1, isNet ? 15 : 4, 'left');
+    if (isNet) drawText(oc, 'ROOM ' + U.code, 440, 20, 1, 15, 'left');
     // 按钮位
     const bp = POS[viewOf(isNet ? U.button : (H ? H.button : 0))] || POS[0];
     oc.fillStyle = YEL;
