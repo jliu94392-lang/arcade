@@ -970,7 +970,7 @@ function tankKey(e){
     if (G.state === 'over2'){ G.state = 'title'; G.stateT = 0; if (musicOn) audioToggle(); }
   }
 }
-function tankKeyUp(e){ keys[e.key] = false; }
+function tankKeyUp(e){ keys[e.key] = false; if (typeof G !== 'undefined' && G.state === 'net') NET.keyup(e); }
 
 function updatePlayer(dt, t, scheme){
   if (t === undefined) t = P;
@@ -2631,6 +2631,8 @@ const NET = (function () {
     sig: '',
     buf: [],
     keys: {},
+    order: {},          // 方向键按下顺序
+    ord: 0,
     sendT: 0,
     lastD: -9,
     lastF: null,
@@ -2683,6 +2685,10 @@ const NET = (function () {
     U.lat.length = 0;
     U.gap.length = 0;
     U.lastAt = 0;
+    U.keys = {};
+    U.order = {};
+    U.lastD = -9;
+    U.lastF = null;
     U.sig = '';
     U.over = false;
     U.winner = 0;
@@ -2850,11 +2856,17 @@ const NET = (function () {
 
   function readDir() {
     const k = U.keys;
-    if (k['ArrowUp'] || k['w'] || k['W']) return 0;
-    if (k['ArrowRight'] || k['d'] || k['D']) return 1;
-    if (k['ArrowDown'] || k['s'] || k['S']) return 2;
-    if (k['ArrowLeft'] || k['a'] || k['A']) return 3;
-    return -1;
+    const cands = [[0, ['ArrowUp', 'w', 'W']], [1, ['ArrowRight', 'd', 'D']], [2, ['ArrowDown', 's', 'S']], [3, ['ArrowLeft', 'a', 'A']]];
+    let best = -1, bestOrd = -1;
+    for (const c of cands) {
+      for (const key of c[1]) {
+        if (k[key]) {
+          const o = U.order[key] || 0;
+          if (o > bestOrd) { bestOrd = o; best = c[0]; }
+        }
+      }
+    }
+    return best;   // 多个方向同时按住时, 最后一次按下的生效
   }
 
   function readFire() {
@@ -3110,6 +3122,7 @@ const NET = (function () {
   function key(e) {
     const k = e.key;
     U.keys[k] = true;
+    U.order[k] = ++U.ord;
     sendInput();
 
     if (U.st === 'menu') {
