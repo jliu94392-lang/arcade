@@ -342,6 +342,19 @@ function drawArcadeIcon(id, x, y, on){
     oc.fillStyle = PAL[12]; oc.fillRect(x + 6, y + 8, 20, 3); oc.fillRect(x + 6, y + 23, 20, 3);
     oc.fillStyle = PAL[10]; oc.fillRect(x + 14, y + 2, 4, 8);
     oc.fillStyle = PAL[0]; oc.fillRect(x + 9, y + 13, 5, 5); oc.fillRect(x + 18, y + 13, 5, 5);
+  } else if (id === 'poker'){
+    // 后牌: 红背 + 白边
+    oc.fillStyle = PAL[8]; oc.fillRect(x + 2, y + 3, 14, 20);
+    oc.fillStyle = PAL[3]; oc.fillRect(x + 4, y + 5, 10, 16);
+    oc.fillStyle = PAL[8];
+    for (let r = 0; r < 3; r++) oc.fillRect(x + 6, y + 8 + r * 4, 6, 2);
+    // 前牌: 白面 + 黑边 + 红方块
+    oc.fillStyle = PAL[0]; oc.fillRect(x + 14, y + 8, 15, 21);
+    oc.fillStyle = PAL[4]; oc.fillRect(x + 15, y + 9, 13, 19);
+    oc.fillStyle = PAL[8];
+    oc.fillRect(x + 21, y + 15, 2, 2);
+    oc.fillRect(x + 19, y + 17, 6, 2);
+    oc.fillRect(x + 21, y + 19, 2, 2);
   } else {
     oc.fillStyle = PAL[8]; oc.fillRect(x + 12, y + 4, 8, 8);
     oc.fillStyle = PAL[13];
