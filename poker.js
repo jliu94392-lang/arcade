@@ -757,8 +757,10 @@ const PKR = (() => {
     }
   }
   function textW(str, sc){
+    /* 中文实宽 = 位图边长(size+2), 与 drawTextCJK 的字进位一致, 否则右对齐会算短 */
+    const cjkW = (sc >= 2 ? Math.max(14, 7 * sc) : 14) + 2;
     let w = 0;
-    for (const ch of String(str)) w += /[\u3400-\u4dbf\u4e00-\u9fff]/.test(ch) ? Math.max(12, 7 * sc) : 6 * sc;
+    for (const ch of String(str)) w += /[\u3400-\u4dbf\u4e00-\u9fff]/.test(ch) ? cjkW : 6 * sc;
     return w;
   }
 
