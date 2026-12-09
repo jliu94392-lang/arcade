@@ -108,7 +108,10 @@ const FONT5X7 = {
 // 点阵文字像素缓存(模块级复用, 零每帧分配)
 const _tpx = [];
 function drawText(ctx, str, x, y, sc, col, align, outCol = 0){
-  const chars = String(str).toUpperCase();
+  let raw = String(str);
+  if (window.I18N && window.I18N.T) raw = window.I18N.T(raw);
+  if (window.I18N && window.I18N.hasCJK(raw)){ drawTextCJK(ctx, raw, x, y, sc, col, align); return; }
+  const chars = raw.toUpperCase();
   const totalW = chars.length * 6 * sc;
   const ox = align === 'center' ? Math.floor((OX - totalW) / 2) : x;
   _tpx.length = 0;
@@ -133,17 +136,20 @@ function drawText(ctx, str, x, y, sc, col, align, outCol = 0){
 // ---------- 中文点阵 ----------
 // 5x7 字库只有 ASCII, 中文走另一条路: 系统字体 fillText → alpha 二值化,
 // 得到硬边像素字, 再按 sc 放大, 观感和旁边的英文字是同一套。
-const CJK_SIZE = 22;
-const CJK_FONT = CJK_SIZE + 'px "Microsoft YaHei","PingFang SC","Hiragino Sans GB","Heiti SC","Noto Sans CJK SC",sans-serif';
+const CJK_SIZE = 22;                      // 主菜单大字号
+const CJK_SMALL = 14;                     // 游戏内小字号
+const CJK_FAMILY = '"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Heiti SC","Noto Sans CJK SC",sans-serif';
 const _cjkCache = new Map();
-function cjkBitmap(ch){
-  let b = _cjkCache.get(ch);
+function cjkBitmap(ch, size){
+  size = size || CJK_SIZE;
+  const key = ch + '|' + size;
+  let b = _cjkCache.get(key);
   if (b) return b;
-  const S = CJK_SIZE + 2;
+  const S = size + 2;
   const c = document.createElement('canvas');
   c.width = S; c.height = S;
   const g = c.getContext('2d');
-  g.font = CJK_FONT;
+  g.font = size + 'px ' + CJK_FAMILY;
   g.textBaseline = 'top';
   g.textAlign = 'center';
   g.fillStyle = '#fff';
@@ -161,7 +167,7 @@ function cjkBitmap(ch){
     rows.push(any ? line : null);
   }
   b = { w: S, rows };
-  _cjkCache.set(ch, b);
+  _cjkCache.set(key, b);
   return b;
 }
 function drawCJK(str, x, y, sc, col){
@@ -184,6 +190,48 @@ function cjkWidth(str, sc){
   let w = 0;
   for (const ch of String(str)) w += (ch === ' ' ? 8 : CJK_SIZE + 2) * sc;
   return w;
+}
+
+// 混合排版: 中文按 max(14, 7*sc) 生成位图, 1px 落点; 英文仍是 5x7 放大 sc 倍。
+// 这样 sc>=2 时中英同高, sc=1 时中文略微顶出但至少认得出来。
+function drawTextCJK(ctx, str, x, y, sc, col, align){
+  const size = Math.max(CJK_SMALL, 7 * sc);
+  const items = [];
+  let total = 0;
+  for (const ch of String(str)){
+    if (/[\u3400-\u4dbf\u4e00-\u9fff]/.test(ch)){
+      const b = cjkBitmap(ch, size);
+      items.push({ b, w: b.w });
+      total += b.w;
+    } else if (ch === ' '){
+      items.push({ s: ' ' });
+      total += 5 * sc;
+    } else {
+      items.push({ s: ch });
+      total += 6 * sc;
+    }
+  }
+  let cur = align === 'center' ? Math.floor((OX - total) / 2) : x;
+  const dy = Math.round(y + (7 * sc - size) / 2);
+  ctx.fillStyle = PAL[col];
+  for (const it of items){
+    if (it.b){
+      const rows = it.b.rows;
+      for (let r = 0; r < rows.length; r++){
+        const line = rows[r];
+        if (!line) continue;
+        for (let c = 0; c < line.length; c++)
+          if (line[c]) ctx.fillRect(cur + c, dy + r, 1, 1);
+      }
+      cur += it.w;
+    } else {
+      const gl = FONT5X7[it.s.toUpperCase()] || FONT5X7[' '];
+      for (let r = 0; r < 7; r++)
+        for (let c = 0; c < 5; c++)
+          if (gl[r] & (16 >> c)) ctx.fillRect(cur + c * sc, y + r * sc, sc, sc);
+      cur += (it.s === ' ' ? 5 : 6) * sc;
+    }
+  }
 }
 
 // ---------- 街机游戏选单 ----------
@@ -269,10 +317,45 @@ function drawMenuDepth(){
   oc.fillRect(0, 0, OX, OY);
 }
 
+// 招牌: 霓虹灯管。洋红做底厚+外晕, 青色做灯面+内晕
+const LOGO_CY = '#22e0ff', LOGO_MG = '#ff3d7f';
+function logoPath(ctx, y, sc, dy){
+  const str = 'ARCADE', totalW = str.length * 6 * sc;
+  const ox = Math.floor((OX - totalW) / 2) + 3;
+  ctx.beginPath();
+  for (let i = 0; i < str.length; i++){
+    const gl = FONT5X7[str[i]] || FONT5X7[' '];
+    for (let r = 0; r < 7; r++)
+      for (let c = 0; c < 5; c++)
+        if (gl[r] & (16 >> c)) ctx.rect(ox + i * 6 * sc + c * sc, y + dy + r * sc, sc, sc);
+  }
+}
+function drawLogoNeon(ctx, y, sc){
+  ctx.save();
+  ctx.shadowColor = LOGO_MG; ctx.shadowBlur = 34; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
+  ctx.fillStyle = LOGO_MG; logoPath(ctx, y, sc, 2); ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.shadowColor = LOGO_CY; ctx.shadowBlur = 15; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
+  ctx.fillStyle = LOGO_CY; logoPath(ctx, y, sc, 0); ctx.fill();
+  ctx.restore();
+  // 灯管顶端的一点冷白, 免得整块死平
+  ctx.save();
+  ctx.globalAlpha = 0.55; ctx.fillStyle = '#d8fbff';
+  ctx.beginPath();
+  { const str = 'ARCADE', totalW = str.length * 6 * sc, ox = Math.floor((OX - totalW) / 2) + 3;
+    for (let i = 0; i < str.length; i++){
+      const gl = FONT5X7[str[i]] || FONT5X7[' '];
+      for (let c = 0; c < 5; c++) if (gl[0] & (16 >> c)) ctx.rect(ox + i * 6 * sc + c * sc, y, sc, 1);
+    } }
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawArcadeMenu(){
   drawMenuDepth();
   const blink = Math.floor(ARCADE.t * 3) % 2 === 0;
-  drawText(oc, 'ARCADE', 0, 52, 4, 10, 'center');
+  drawLogoNeon(oc, 50, 4);
   if (ARCADE.lang === 'zh'){
     const w = cjkWidth('选择游戏', 1);
     drawCJK('选择游戏', Math.floor((OX - w) / 2), 88, 1, 2);
@@ -371,19 +454,38 @@ function drawArcadeMenu(){
   const barY = 382, barH = OY - barY;
   oc.fillStyle = 'rgba(6,10,16,.86)'; oc.fillRect(0, barY, OX, barH);
   oc.fillStyle = 'rgba(150,184,228,.14)'; oc.fillRect(0, barY, OX, 1);
-  const msg = 'WELCOME TO THE ARCADE  *  INSERT COIN  *  ';
-  const px = 6 * 2;
-  const w = msg.length * px;
+  const zhBar = ARCADE.lang === 'zh';
+  const msg = zhBar ? '欢迎来到街机    *    投币开始    *    ' : 'WELCOME TO THE ARCADE  *  INSERT COIN  *  ';
+  const glyphs = [];
+  let w = 0;
+  for (const ch of msg){
+    const cj = /[\u3400-\u4dbf\u4e00-\u9fff]/.test(ch);
+    const gw = cj ? CJK_SMALL + 2 : 12;
+    glyphs.push({ ch, cj, gx: w, gw });
+    w += gw;
+  }
   const off = Math.floor(ARCADE.t * 42) % w;
   oc.save(); oc.beginPath(); oc.rect(0, 386, OX, 24); oc.clip();
   for (let k = -1; k < 2; k++){
     const bx = k * w - off;
-    for (let i = 0; i < msg.length; i++){
-      const ch = msg[i]; if (ch === ' ') continue;
-      const gx = bx + i * px;
+    for (const it of glyphs){
+      const ch = it.ch;
+      if (ch === ' ') continue;
+      const gx = bx + it.gx;
       if (ch === '*'){                                              // 分隔符画成三点, 比字更轻
         oc.fillStyle = 'rgba(248,160,40,.55)';
         for (let d = 0; d < 3; d++) oc.fillRect(gx + 2 + d * 3, 401, 2, 2);
+        continue;
+      }
+      if (it.cj){
+        const b = cjkBitmap(ch, CJK_SMALL);
+        oc.fillStyle = PAL[10];
+        for (let r = 0; r < b.rows.length; r++){
+          const line = b.rows[r];
+          if (!line) continue;
+          for (let c = 0; c < line.length; c++)
+            if (line[c]) oc.fillRect(gx + c, 390 + r, 1, 1);
+        }
         continue;
       }
       const gl = FONT5X7[ch]; if (!gl) continue;

@@ -1,0 +1,172 @@
+/* ============================================================
+ * i18n —— 界面文案中英对照
+ * 用法: drawText 内部会自动过一遍 T(), 所以各处调用不用改。
+ * 语言状态由 ARCADE.lang 持有, 这里只读不写。
+ * ============================================================ */
+(function(){
+  'use strict';
+
+  // 整串精确匹配 (key 一律大写, 查表前会 toUpperCase)
+  const ZH = {
+    'ARCADE': '街机',
+    'GAME  SELECT': '选择游戏',
+    '1 CREDIT  -  FREE PLAY': '1 币  -  免费玩',
+    'UP/DOWN + ENTER': '上下 + 回车',
+    'UP/DOWN + ENTER · ESC = BACK': '上下 + 回车 · ESC 返回',
+    'UP/DOWN OR W/S TO SELECT': '上下或 W/S 选择',
+    'ENTER TO SELECT': '回车选择',
+    'ENTER TO START': '回车开始',
+    'PRESS ENTER': '按回车',
+    'ESC = BACK': 'ESC 返回',
+    'ESC = CANCEL': 'ESC 取消',
+    'ESC = NO': 'ESC 否',
+    'ENTER = YES': '回车 = 是',
+    'ENTER = YES   ESC = NO': '回车 = 是    ESC = 否',
+    'ENTER - QUIT': '回车  退出',
+    'ENTER - RETRY': '回车  重试',
+    'QUIT TO MENU?': '退出到主菜单?',
+
+    /* --- 坦克 --- */
+    'TANK': '坦克',
+    'BATTLE': '大战',
+    'FC STYLE 1990': '1990 红白机风',
+    '1 V 1': '1 对 1',
+    'ONLINE BATTLE': '联机对战',
+    'WAITING FOR PLAYER 2': '等待对手加入',
+    'RIVAL DISCONNECTED': '对手已断开',
+    'RIVAL WANTS A REMATCH': '对手想再来一局',
+    'CONNECTING': '连接中',
+    'WAIT SERVER': '等待服务器',
+    'TELL THIS CODE TO YOUR RIVAL': '把这个码告诉对手',
+    'TYPE 4 DIGITS + ENTER': '输入 4 位数字 + 回车',
+    'TYPE 4 DIGITS + ENTER · ESC = BACK': '输入 4 位数字 + 回车 · ESC 返回',
+    'GAME OVER': '游戏结束',
+    'STAGE CLEAR': '过关',
+    'PAUSED': '暂停',
+    'ESC - RESUME': 'ESC  继续',
+    'ESC - MENU': 'ESC  菜单',
+    'YOU WIN': '你赢了',
+    'YOU LOSE': '你输了',
+    'DRAW': '平局',
+    'NEW RECORD!': '新纪录!',
+    'ERROR': '错误',
+
+    /* --- 贪吃蛇 --- */
+    'SNAKE': '贪吃蛇',
+
+    /* --- 扑克 --- */
+    'TEXAS HOLD\'EM': '德州扑克',
+    'POKER ONLINE': '扑克联机',
+    'SINGLE VS 3 CPU': '单机 对 3 电脑',
+    'ONLINE 2-4P': '联机 2-4 人',
+    'AI LEVEL': '电脑强度',
+    'CREATE ROOM': '创建房间',
+    'JOIN ROOM': '加入房间',
+    'ROOM CODE': '房间码',
+    'SHARE THE CODE': '把房间码告诉对方',
+    'ENTER ROOM CODE': '输入房间码',
+    'WAITING FOR MORE PLAYERS': '等待更多玩家',
+    'WAITING HOST': '等待房主开局',
+    'DEALING': '发牌中',
+    'PREFLOP': '翻牌前',
+    'FLOP': '翻牌',
+    'TURN': '转牌',
+    'RIVER': '河牌',
+    'FOLD': '弃牌',
+    'CHECK': '过牌',
+    'CALL': '跟注',
+    'RAISE': '加注',
+    'ALL IN': '全下',
+    'FOLDED': '已弃牌',
+    'OFFLINE': '掉线',
+    'AUTO': '托管',
+    'WINNER': '赢家',
+    'SPLIT POT': '平分底池',
+    'HAND OVER': '本手结束',
+    'HOLE': '底牌',
+    'YOUR TURN': '轮到你',
+    'HAND ENDS': '本手结束',
+    'NEED 2 PLAYERS': '至少需要 2 人',
+    'ROOM FULL': '房间已满',
+    'NO SUCH ROOM': '房间不存在',
+    'IN PROGRESS': '对局进行中',
+    'FOLD WIN': '对手弃牌',
+    'HIGH CARD': '高牌',
+    'ONE PAIR': '一对',
+    'TWO PAIR': '两对',
+    'TRIPS': '三条',
+    'STRAIGHT': '顺子',
+    'FLUSH': '同花',
+    'FULL HOUSE': '葫芦',
+    'QUADS': '四条',
+    'STRAIGHT FLUSH': '同花顺',
+    'ROYAL FLUSH': '皇家同花顺',
+    'STANDARD': '标准',
+    'TIGHT': '保守',
+    'LOOSE': '激进',
+
+    /* --- 灯箱 / 通用 --- */
+    'TEXAS HOLD EM': '德州扑克',
+    'BROKE-REBUY': '破产补码',
+    'START': '起始',
+    'ROOM': '房间',
+    'PLAYERS': '玩家',
+    'PLAYER': '玩家',
+  };
+
+  // 前缀匹配: 给 "BET 20" 这种 "标签 + 数字" 的拼接串用, 长的排前面
+  const PREFIX = [
+    ['REMAINING TANKS: ', '剩余坦克 '],
+    ['TELL THIS CODE', '把房间码告诉对手'],
+    ['SIDE POTS: ', '边池 '],
+    ['MAX BET ', '最大注 '],
+    ['MIN RAISE ', '最小加注 '],
+    ['RAISE: ', '加注 '],
+    ['STAGE ', '关卡 '],
+    ['SCORE ', '得分 '],
+    ['ROOM ', '房间 '],
+    ['POOL ', '底池 '],
+    ['BLD ', '盲注 '],
+    ['BET ', '下注 '],
+    ['ERR ', '错误 '],
+    ['AI: ', '电脑: '],
+    ['AI LEVEL: ', '电脑强度: '],
+    ['BONUS +', '奖励 +'],
+    ['M - MUSIC ', 'M  音乐 '],
+    ['P', 'P'],
+  ];
+
+  function currentLang(){
+    if (window.ARCADE && window.ARCADE.lang) return window.ARCADE.lang;
+    try { return localStorage.getItem('arcade.lang') || 'zh'; } catch (e) { return 'zh'; }
+  }
+
+  function T(s){
+    if (s == null) return s;
+    s = String(s);
+    if (currentLang() !== 'zh') return s;
+    if (!/[A-Za-z]/.test(s)) return s;          // 纯数字/符号/已是中文 → 原样
+    const up = s.toUpperCase();
+    if (Object.prototype.hasOwnProperty.call(ZH, up)) return ZH[up];
+    for (let i = 0; i < PREFIX.length; i++){
+      const k = PREFIX[i][0];
+      if (k.length > 1 && up.startsWith(k.toUpperCase())) return PREFIX[i][1] + s.slice(k.length);
+    }
+    return s;
+  }
+
+  function hasCJK(s){ return /[\u3400-\u4dbf\u4e00-\u9fff]/.test(String(s)); }
+
+  // 顶部灯箱 / 选单标题用的游戏名
+  const GAME_NAME = { tank: '坦克大战', snake: '贪吃蛇', poker: '德州扑克' };
+  function gameTitle(id, fallback){
+    if (currentLang() !== 'zh') return fallback || 'ARCADE';
+    return GAME_NAME[id] || fallback || '街机';
+  }
+  function gameTag(id, fallback){
+    if (currentLang() !== 'zh') return fallback;
+    return ({ tank: '动作', snake: '益智', poker: '卡牌' })[id] || fallback;
+  }
+
+  window.I18N = { T, hasCJK, currentLang, gameTitle, gameTag, dict: ZH };
+})();
