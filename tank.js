@@ -2604,6 +2604,9 @@ ARCADE.register({
 const NET = (function () {
   'use strict';
 
+  const TICK_MS_C = 1000 / 30;   // 与服务端 tick 一致
+  const NET_DELAY = 100;        // 插值缓冲(ms)
+
   const U = {
     st: 'menu',        // menu | host | wait | join | play | result
     idx: 0,
@@ -2614,6 +2617,8 @@ const NET = (function () {
     ws: null,
     err: '',
     t: 0,
+    simT: 0,           // 渲染时间轴(ms)，单调推进
+    newestT: 0,        // 收到的最新服务器帧时间
     oppOff: false,
     peerRem: false,
     meRem: false,
@@ -2666,6 +2671,8 @@ const NET = (function () {
 
   function resetBuf() {
     U.buf.length = 0;
+    U.simT = 0;
+    U.newestT = 0;
     U.sig = '';
     U.over = false;
     U.winner = 0;
@@ -2692,13 +2699,18 @@ const NET = (function () {
         resetBuf();
         initEntities();
         break;
-      case 's':
+      case 's': {
         if (U.st !== 'play') { U.st = 'play'; U.keys = {}; }
         applyEvents(m.ev);
-        U.buf.push({ t: performance.now(), s: m });
-        if (U.buf.length > 40) U.buf.shift();
+        // 服务器 tick 作时间轴；渲染时间只单调前进，靠调速追帧，绝不倒退
+        const st = (m.tk || 0) * TICK_MS_C;
+        if (st > U.newestT) U.newestT = st;
+        if (!U.simT) U.simT = st - NET_DELAY;
+        U.buf.push({ t: st, s: m });
+        if (U.buf.length > 45) U.buf.shift();
         if (m.over) { U.over = true; U.winner = m.w; }
         break;
+      }
       case 'rematch':
         U.peerRem = !!(m.ready && (m.who !== U.side ? m.ready[U.side - 1] : false));
         if (m.who !== U.side) U.peerRem = true;
@@ -2783,7 +2795,7 @@ const NET = (function () {
     const buf = U.buf;
     if (!buf.length) return null;
     if (buf.length === 1) return buf[0].s;
-    const target = performance.now() - 100;
+    const target = U.simT;
     let i = 0;
     while (i < buf.length - 2 && buf[i + 1].t <= target) i++;
     const a = buf[i], b = buf[i + 1];
@@ -3008,6 +3020,17 @@ const NET = (function () {
 
   function update(dt) {
     U.t += dt;
+    // 渲染时间单调推进：落后最新帧就加速，超前就减速，永不回退
+    if (U.simT) {
+      let rate = 1;
+      if (U.newestT) {
+        const err = (U.newestT - NET_DELAY) - U.simT;
+        if (err > 300) U.simT = U.newestT - NET_DELAY;          // 严重落后，一次性对齐
+        else if (err < -220) U.simT = U.newestT - NET_DELAY;    // 拉太远（掉帧），重新对齐
+        else rate = 1 + Math.max(-0.12, Math.min(0.25, err / 500));
+      }
+      U.simT += dt * 1000 * rate;
+    }
     // 键盘持续状态 -> 输入发送
     sendInput();
     if (U.st === 'play' || U.st === 'result') {
