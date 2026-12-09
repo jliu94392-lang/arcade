@@ -16,6 +16,24 @@ process.on('unhandledRejection', (e) => { console.error('[reject]', e); });
 
 const ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT || 8732);
+
+/* --- 诊断采样日志: 超过 4MB 自动滚存为 _dbg.old.log, 防止无限增长 --- */
+const DBG_PATH = path.join(__dirname, '_dbg.log');
+const DBG_OLD = path.join(__dirname, '_dbg.old.log');
+const DBG_MAX = 4 * 1024 * 1024;
+let dbgSize = -1;
+function dbgWrite(obj) {
+  try {
+    if (dbgSize < 0) { try { dbgSize = fs.statSync(DBG_PATH).size; } catch (e) { dbgSize = 0; } }
+    const line = JSON.stringify(obj) + '\n';
+    fs.appendFileSync(DBG_PATH, line);
+    dbgSize += Buffer.byteLength(line);
+    if (dbgSize > DBG_MAX) {
+      try { fs.renameSync(DBG_PATH, DBG_OLD); } catch (e) {}
+      dbgSize = 0;
+    }
+  } catch (e) {}
+}
 const TICK_MS = 1000 / 60;
 const RECONNECT_MS = 10000;
 
@@ -213,9 +231,7 @@ wss.on('connection', (ws) => {
     if (m.k === 'ping') { send(ws, { k: 'pong', t: m.t }); return; }
 
     if (m.k === 'dbg') {
-      try {
-        fs.appendFileSync(path.join(__dirname, '_dbg.log'), JSON.stringify({ t: Date.now(), side: m.side, d: m.d }) + '\n');
-      } catch (e) {}
+      dbgWrite({ t: Date.now(), side: m.side, d: m.d });
       return;
     }
 
