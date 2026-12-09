@@ -37,9 +37,33 @@ const server = http.createServer((req, res) => {
   let p = decodeURIComponent((req.url || '/').split('?')[0]);
   if (p === '/_rooms') {
     const list = [];
-    for (const [code, room] of rooms) list.push({ code, slots: room.slots.map(s => (s && s.ws ? 'on' : s && s.token ? 'off' : '-')), started: room.started });
+    for (const [code, room] of rooms) list.push({
+      code,
+      slots: room.slots.map(s => (s && s.ws ? 'on' : s && s.token ? 'off' : '-')),
+      started: room.started,
+      // 排障用: 有没有在推进 / 是否已结束 / 两车的权威坐标 / 当前收到的输入
+      tk: room.state ? room.state.tick : null,
+      over: room.state ? !!room.state.over : null,
+      p1: room.state ? [room.state.tanks[1].x, room.state.tanks[1].y, room.state.tanks[1].alive ? 1 : 0] : null,
+      p2: room.state ? [room.state.tanks[2].x, room.state.tanks[2].y, room.state.tanks[2].alive ? 1 : 0] : null,
+      inp1: room.inputs ? room.inputs[1] : null,
+      inp2: room.inputs ? room.inputs[2] : null,
+    });
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
     res.end(JSON.stringify({ pid: process.pid, uptime: Math.round(process.uptime()), rooms: list }));
+    return;
+  }
+  if (p === '/_pk') {
+    const code = new URL(req.url, 'http://x').searchParams.get('code') || '';
+    const room = prooms.get(code);
+    const H = room && room.hand;
+    const dump = H ? {
+      street: H.street, toAct: H.toAct, pending: H.pending, toMatch: H.toMatch,
+      minRaise: H.minRaise, pot: H.pot, over: !!H.over, n: H.n,
+      players: H.players.map((P, i) => ({ i, chips: P.chips, bet: P.bet, commit: P.commit, folded: !!P.folded, allin: !!P.allin })),
+    } : null;
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+    res.end(JSON.stringify({ has: !!room, inHand: room && room.inHand, hand: dump }, null, 1));
     return;
   }
   if (p === '/') p = '/index.html';
@@ -79,6 +103,19 @@ function roomState(room) {
     code: room.code,
     players: room.slots.map(s => (s && s.ws ? 1 : s && s.token ? 2 : 0)),
   };
+}
+
+/* 把服务器登记的"待复核命中"发给被击中一方(双端确认) */
+function drainHchecks(room) {
+  const q = room.state && room.state.hchecks;
+  if (!q || !q.length) return;
+  for (const h of q) {
+    const vs = room.slots[h.foe - 1];
+    if (vs && vs.ws && vs.ws.readyState === 1) {
+      send(vs.ws, { k: 'hcheck', hid: h.hid, x: h.x, y: h.y, age: h.age });
+    }
+  }
+  q.length = 0;
 }
 
 function broadcast(room, obj) {
@@ -145,6 +182,7 @@ wss.on('connection', (ws) => {
           ws.meta = { room, side: i + 1, token: slot.token, alive: true };
           send(ws, { k: 'rejoined', code: room.code, side: i + 1, token: slot.token });
           broadcast(room, roomState(room));
+          room.forceG = 8;
           if (room.started && room.state) broadcast(room, sim.snapshot(room.state));
           return;
         }
@@ -162,6 +200,7 @@ wss.on('connection', (ws) => {
       ws.meta = { room, side: i2 + 1, token, alive: true };
       send(ws, { k: 'joined', code: room.code, side: i2 + 1, token });
       broadcast(room, roomState(room));
+      room.forceG = 8;
       if (room.slots[0] && room.slots[1]) startMatch(room);
       return;
     }
@@ -171,6 +210,8 @@ wss.on('connection', (ws) => {
     if (!room) return;
 
     /* --- 客户端诊断采样: 追加到 _dbg.log --- */
+    if (m.k === 'ping') { send(ws, { k: 'pong', t: m.t }); return; }
+
     if (m.k === 'dbg') {
       try {
         fs.appendFileSync(path.join(__dirname, '_dbg.log'), JSON.stringify({ t: Date.now(), side: m.side, d: m.d }) + '\n');
@@ -182,6 +223,29 @@ wss.on('connection', (ws) => {
     if (m.k === 'i') {
       if (!room.started || !room.state) return;
       room.inputs[meta.side] = { d: m.d, f: !!m.f };
+      if (room.state.tanks[meta.side]) room.state.tanks[meta.side].ackN = m.n || 0;
+      return;
+    }
+
+    /* --- 位置同步: 客户端报它本地算出来的位置, 校验通过就采信 --- */
+    if (m.k === 'sync') {
+      if (!room.started || !room.state) return;
+      sim.claimPosition(room.state, meta.side, m.x, m.y, m.d);
+      return;
+    }
+
+    /* --- 命中上报: 客户端看见打中了, 服务器按其历史位置核对 --- */
+    if (m.k === 'hit') {
+      if (!room.started || !room.state) return;
+      // 只登记, 询问由 tick 循环统一发出(服务器自己判到的命中走同一条队列)
+      sim.claimHit(room.state, meta.side, m.x, m.y, m.lag);
+      return;
+    }
+
+    /* --- 被击中一方的复核结果(双端确认) --- */
+    if (m.k === 'hres') {
+      if (!room.started || !room.state) return;
+      sim.hitResult(room.state, m.hid, m.ok);
       return;
     }
 
@@ -253,13 +317,29 @@ function tickRooms() {
 
     if (!room.state.over) {
       sim.step(room.state, room.inputs, TICK_MS / 1000);
-      const snap = sim.snapshot(room.state);
-      // 地图 169 字节没必要每帧都发: 只在砖墙变化时带上, 带宽省一半
-      if (room.lastG === snap.g) delete snap.g; else room.lastG = snap.g;
+      drainHchecks(room);
+      // ★ 地图只在变化时发送(另外每 60 tick 补发一次做保底), 有人刚进/重连时强制带几帧。
+      //   以前每帧都带 169 字符的地图, 占整个包的四成, 隧道被撑出 50~100ms 抖动 —— 就是"抽帧"的来源。
+      const gNow = sim.gridString(room.state);
+      const forceG = room.forceG > 0;
+      if (forceG) room.forceG--;
+      const needG = forceG || gNow !== room.gSig || room.state.tick % 60 === 0;
+      if (needG) room.gSig = gNow;
+      const snap = sim.snapshot(room.state, needG ? gNow : null);
+      // 地图必须每帧都带: 之前为省带宽"只在变化时发送", 结果重开一局后客户端 grid 为 null,
+      // 本地预测把墙当成空地 → 走进砖块/水里 → 再被服务端弹回来, 就是"抽搐 + 卡进水里"。
+      // 169 字节 × 60Hz ≈ 10KB/s, 完全不值得为它冒这个风险。
+      room.lastG = snap.g;
+      room.lastSnap = snap;
       broadcast(room, snap);
       room.state.events = [];
-    } else if (!room.finishAt) {
-      room.finishAt = t;
+    } else {
+      if (!room.finishAt) room.finishAt = t;
+      // 结束后不再推进, 但仍定期补发"已结束"快照。
+      // 只发一次太脆: 客户端一旦错过那一条, 就会以为还在打, 继续在本地开一辆已经结束的车,
+      // 越走越远最后被拉回(实测能偏 69px, 看起来就是"莫名回退")。
+      room.overN = (room.overN || 0) + 1;
+      if (room.lastSnap && room.overN % 10 === 0) broadcast(room, room.lastSnap);
     }
   }
 }
@@ -320,6 +400,8 @@ function pkCompact(room){
 }
 
 function pkStartHand(room){
+  /* 破产自动补码，否则 0 筹码玩家永远无法行动会把牌桌卡死 */
+  for (const s of room.seats) if (s && s.chips <= 0) s.chips = pk.START_CHIPS;
   const n = pkCompact(room);
   if (n < 2){ pkCast(room, { k: 'perr', msg: 'NEED 2 PLAYERS' }); return; }
   room.hand = pk.newHand(n, room.seats.slice(0, n).map(s => s.chips), room.button % n);
@@ -352,6 +434,18 @@ function pkEndHand(room){
 function pkDoAct(room, seat, a, n){
   const H = room.hand;
   if (!H || H.over) return;
+  /* 保险：若行动权落在已 all-in / 已弃牌的座位上，顺延到下一个可行动者，避免死锁 */
+  const cur = H.players[H.toAct];
+  if (cur && (cur.folded || cur.allin)){
+    let nx = -1;
+    for (let k = 1; k <= H.n; k++){
+      const c = (H.toAct + k) % H.n, P = H.players[c];
+      if (!P.folded && !P.allin){ nx = c; break; }
+    }
+    if (nx < 0){ pk.runOut(H); pkEndHand(room); return; }
+    H.toAct = nx;
+    pkCast(room, { k: 'pa', i: -1, amt: 0, act: '-', pot: pk.livePot(H), toAct: H.toAct, chips: H.players.map(P => P.chips) });
+  }
   if (H.toAct !== seat) return;
   if (H.players[seat].folded || H.players[seat].allin) return;
   const r = pk.applyAction(H, seat, a, n);

@@ -154,8 +154,9 @@ function tankBlocked(x, y, self){
       const nowOv = tankPen(self.x, self.y, b.x, b.y);
       const newOv = tankPen(x, y, b.x, b.y);
       if (newOv === 0) continue;                  // 新位置不相交: 放行
-      if (nowOv > 0 && newOv < nowOv) continue;    // 已重叠且越走越分开: 放行
-      return true;                                 // 压入/擦着不动: 阻挡
+      // 已经重叠(两车挤在一起)时一律放行, 否则重叠深度不变会两边同时判死, 谁都动不了。
+      if (nowOv > 0) continue;
+      return true;                                 // 原本不重叠却要压进去: 阻挡
     } else if (tankPen(x, y, b.x, b.y) > 0) return true;
   }
   return false;
@@ -2183,6 +2184,7 @@ function updateParts(dt){
 // 粒子重置(换关卡时)
 function resetParts(){ for (let i = 0; i < PMAX; i++) pool[i].on = false; }
 let shakeT = 0, lastNow = 0, lastDtR = 0;
+let netMyTank = null;   // 联机时"我"的那辆坦克对象, 用于屏蔽服务器回来的自己的子弹
 const fxSeen = new Set();
 function detectNewFX(){
   for (const f of FX){
@@ -2279,7 +2281,114 @@ function drawGrass(){
     for (let c = 0; c < COLS; c++)
       if (grid[r][c].t === T_GRASS) oc.drawImage(SPR.grass, c * 32, r * 32, 32, 32);
 }
+/* 联机道具: 三种用完全不同的图形和配色画, 一眼能分开。
+   speed=加速(黄底闪电) / shield=护盾(蓝底盾牌) / freeze=冰封(冰蓝底雪花) */
+function drawNetItem(p, now){
+  const cx = Math.round(p.x), cy = Math.round(p.y);
+  const f = Math.floor(now / 140) % 2;
+  const K = p.kind;
+  // 底座方块(20x20, 居中)
+  const bx = cx - 10, by = cy - 10 - f;   // 轻微上下浮动
+  oc.fillStyle = 'rgba(0,0,0,.35)'; oc.fillRect(bx + 1, by + 2, 20, 20);
+  if (K === 'speed'){
+    oc.fillStyle = '#3a2a00'; oc.fillRect(bx, by, 20, 20);
+    oc.fillStyle = '#ffd23f'; oc.fillRect(bx + 1, by + 1, 18, 18);
+    oc.fillStyle = '#7a5a00'; oc.fillRect(bx + 1, by + 1, 18, 2);
+    // 闪电
+    oc.fillStyle = '#2a1c00';
+    oc.fillRect(bx + 11, by + 3, 4, 5);
+    oc.fillRect(bx + 8,  by + 8, 5, 4);
+    oc.fillRect(bx + 6,  by + 6, 4, 6);
+    oc.fillRect(bx + 5,  by + 12, 4, 5);
+    oc.fillStyle = '#fff6c0';
+    oc.fillRect(bx + 10, by + 4, 2, 3);
+  } else if (K === 'shield'){
+    oc.fillStyle = '#0d1f33'; oc.fillRect(bx, by, 20, 20);
+    oc.fillStyle = '#4fc3f7'; oc.fillRect(bx + 1, by + 1, 18, 18);
+    oc.fillStyle = '#0d1f33'; oc.fillRect(bx + 1, by + 1, 18, 2);
+    // 盾牌形状
+    oc.fillStyle = '#eaf7ff';
+    oc.fillRect(bx + 6, by + 4, 8, 7);
+    oc.fillRect(bx + 7, by + 11, 6, 2);
+    oc.fillRect(bx + 8, by + 13, 4, 2);
+    oc.fillStyle = '#1b6fa8'; oc.fillRect(bx + 9, by + 5, 2, 6);
+  } else {  // freeze
+    oc.fillStyle = '#082b3a'; oc.fillRect(bx, by, 20, 20);
+    oc.fillStyle = '#9fe8ff'; oc.fillRect(bx + 1, by + 1, 18, 18);
+    oc.fillStyle = '#082b3a'; oc.fillRect(bx + 1, by + 1, 18, 2);
+    // 雪花(六向)
+    oc.fillStyle = '#f4feff';
+    oc.fillRect(bx + 9, by + 4, 2, 12);
+    oc.fillRect(bx + 4, by + 9, 12, 2);
+    oc.fillRect(bx + 6, by + 6, 2, 2); oc.fillRect(bx + 12, by + 12, 2, 2);
+    oc.fillRect(bx + 12, by + 6, 2, 2); oc.fillRect(bx + 6, by + 12, 2, 2);
+    oc.fillStyle = '#3aa8d0'; oc.fillRect(bx + 9, by + 9, 2, 2);
+  }
+}
+
+/* 冰封特效: 被冰冻的坦克整台罩进冰块里(只影响绘制, 不改任何判定) */
+function drawIce(t){
+  if (!t || !t.alive || t.spawnT > 0) return;
+  const fz = t.fr ? 1 : 0;
+  if (fz <= 0) return;
+  const X = Math.round(t.x), Y = Math.round(t.y);
+  oc.globalAlpha = 0.30; oc.fillStyle = '#9fdcff'; oc.fillRect(X, Y, 30, 30);
+  oc.globalAlpha = 0.95;
+  // 冰壳边框(2px)
+  oc.fillStyle = '#cdefff';
+  oc.fillRect(X, Y, 30, 1); oc.fillRect(X, Y + 29, 30, 1);
+  oc.fillRect(X, Y, 1, 30); oc.fillRect(X + 29, Y, 1, 30);
+  // 冰块内的反光棱
+  oc.fillStyle = '#ffffff';
+  oc.fillRect(X + 4, Y + 5, 2, 6); oc.fillRect(X + 6, Y + 4, 2, 4);
+  oc.fillRect(X + 22, Y + 18, 2, 7); oc.fillRect(X + 24, Y + 16, 2, 4);
+  oc.fillStyle = '#7fd0f5';
+  oc.fillRect(X + 8, Y + 21, 10, 2); oc.fillRect(X + 12, Y + 12, 8, 2);
+  // 裂纹
+  oc.fillStyle = '#ffffff';
+  oc.fillRect(X + 15, Y + 2, 1, 7); oc.fillRect(X + 13, Y + 8, 4, 1);
+  oc.fillRect(X + 6, Y + 15, 1, 6);
+  oc.globalAlpha = 1;
+}
+
+/* 联机三个道具: 三套完全不同的图标, 一眼能分辨 (底板 20x20, 锚在格子正中心) */
+function drawItem3(p){
+  const cx = p.x + 8, cy = p.y + 8;      // 服务器给的是 16px 方块的左上角, +8 才是格子中心
+  const x = cx - 10, y = cy - 10;
+  oc.fillStyle = '#0b1116'; oc.fillRect(x, y, 20, 20);
+  oc.fillStyle = '#1b2833'; oc.fillRect(x + 1, y + 1, 18, 18);
+  const on = Math.floor(performance.now() / 300) % 2 === 0;
+  if (p.kind === 'speed') {
+    // 加速: 黄色闪电
+    oc.fillStyle = on ? '#ffe34a' : '#ffb300';
+    oc.fillRect(x + 11, y + 4, 4, 6);
+    oc.fillRect(x + 7, y + 9, 6, 2);
+    oc.fillRect(x + 9, y + 11, 4, 6);
+    oc.fillStyle = '#fff8b0'; oc.fillRect(x + 11, y + 5, 2, 3);
+  } else if (p.kind === 'shield') {
+    // 护盾: 蓝色盾牌
+    oc.fillStyle = on ? '#5fd0ff' : '#2f9bd8';
+    oc.fillRect(x + 5, y + 4, 10, 7);
+    oc.fillRect(x + 6, y + 11, 8, 3);
+    oc.fillRect(x + 8, y + 14, 4, 2);
+    oc.fillStyle = '#eaffff'; oc.fillRect(x + 7, y + 6, 2, 6);
+  } else {
+    // 冰封: 白色雪花
+    oc.fillStyle = on ? '#d8fbff' : '#86e2ff';
+    oc.fillRect(x + 9, y + 4, 2, 12);
+    oc.fillRect(x + 4, y + 9, 12, 2);
+    oc.fillRect(x + 5, y + 5, 2, 2);  oc.fillRect(x + 13, y + 5, 2, 2);
+    oc.fillRect(x + 5, y + 13, 2, 2); oc.fillRect(x + 13, y + 13, 2, 2);
+    oc.fillStyle = '#ffffff'; oc.fillRect(x + 8, y + 8, 4, 4);
+  }
+}
+
 function drawPowerup(p){
+  // 联机道具走新画法(和单机那套 sprite 完全不同, 三种各有辨识度)
+  if (p.kind){
+    drawNetItem(p, performance.now());
+    return;
+  }
   const x = Math.round(p.x) - 10, y = Math.round(p.y) - 10;
   const KEY = { star:'star', shovel:'S', clock:'C', grenade:'G', helmet:'H', life:'L' };
   const sp = SPR.power[KEY[p.type] || 'star'][Math.floor(p.t * 6) % 2 === 0 ? 0 : 1];
@@ -2369,7 +2478,9 @@ function drawEntities(now){
   stampTracks();
   drawGrass();
   for (const b of B){
-    const x = Math.round(b.x), y = Math.round(b.y);
+    if (netMyTank && b.who === netMyTank) continue;  // 自己的子弹走本地预测, 不吃服务器那份
+    const lp = NET.lead(b, Math.min(90, NET.delayMs() * 0.8));
+    const x = Math.round(lp.x), y = Math.round(lp.y);
     // 弹尾 2px 拖尾 (0.35 透明度)
     const tx = Math.round(x - b.vx * 0.03), ty = Math.round(y - b.vy * 0.03);
     oc.globalAlpha = 0.35;
@@ -2640,12 +2751,24 @@ const NET = (function () {
     lastD: -9,
     lastF: null,
     lag: 0,
+    rtt: 0,
+    pingAt: 0,
+    ltk: 0,            // 已处理的服务器帧号(丢掉乱序旧帧)
   };
 
   const opt = ['CREATE ROOM', 'JOIN ROOM'];
   const HUD = /(?:^|[?&])hud=1/.test(location.search);
   let _lx = 0, _mj = 0;
   const MENU_Y = 268, MENU_GAP = 34;
+
+  /* 命中回溯系数(0~1)。0 = 完全不回溯(对方躲开一定算躲开, 你觉得"擦边不算");
+     1 = 完整回溯(你的画面绝对准, 但对方躲开了也会挨炮)。默认 0.5。
+     现场想调: 网址后面加 &lagk=0.35 或 &lagk=0.6, 双方各自生效。 */
+  const LAGK = (function () {
+    const m = (location.search || '').match(/lagk=([0-9.]+)/);
+    const v = m ? parseFloat(m[1]) : 0.5;
+    return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5;
+  })();
 
   function wsURL() {
     return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/';
@@ -2656,6 +2779,7 @@ const NET = (function () {
   }
 
   function closeWs() {
+    netMyTank = null;
     if (U.ws) {
       try { U.ws.onclose = null; U.ws.close(); } catch (e) {}
       U.ws = null;
@@ -2684,15 +2808,26 @@ const NET = (function () {
     U.buf.length = 0;
     U.simT = 0;
     U.newestT = 0;
-    U.delay = 110;
+    U.delay = 70;
     U.lat.length = 0;
     U.gap.length = 0;
     U.lastAt = 0;
+    U.lastSnapAt = 0;
+    U.stall = false;
     U.keys = {};
     U.order = {};
     U.lastD = -9;
     U.lastF = null;
     U.sig = '';
+    U.ltk = 0;
+    U.gone = new Map();
+    U.mb = [];
+    U.mbT = 0;
+    U.srvMine = 0;
+    U.seq = 0;
+    U.up = 0;
+    U.txT = new Map();
+    U.lastBoom = null;
     U.pred.on = false;
     U.over = false;
     U.winner = 0;
@@ -2720,7 +2855,10 @@ const NET = (function () {
         initEntities();
         break;
       case 's': {
-        if (U.st !== 'play') { U.st = 'play'; U.keys = {}; }
+        // 收到快照说明对局在跑, 从建房/等待画面切进来。
+        // 但结算画面(result)不能切回去: 结束后服务器仍会补发"已结束"快照,
+        // 一收到就切回 play、下一帧又被 U.over 切回 result —— 就是结算动画之后的频闪。
+        if (U.st !== 'play' && U.st !== 'result') { U.st = 'play'; U.keys = {}; }
         applyEvents(m.ev);
         // 服务器 tick 作时间轴；渲染时间只单调前进，靠调速追帧，绝不倒退
         const st = (m.tk || 0) * TICK_MS_C;
@@ -2733,17 +2871,45 @@ const NET = (function () {
           if (U.gap.length >= 10) {
             const g = U.gap.slice().sort((x, y) => x - y);
             const dev = Math.max(Math.abs(g[0] - TICK_MS_C), Math.abs(g[g.length - 1] - TICK_MS_C));
-            const want = Math.max(60, Math.min(260, 45 + dev * 1.4));
+            const want = Math.max(48, Math.min(200, 42 + dev * 1.2));
             // 缓冲涨得快、落得慢: 一旦链路抖起来先把余量加上, 稳定了再慢慢收回来
-            U.delay += (want - U.delay) * (want > U.delay ? 0.25 : 0.02);
+            U.delay += (want - U.delay) * (want > U.delay ? 0.35 : 0.012);
           }
         }
         U.lastAt = at;
+        U.lastSnapAt = at;
+        U.stall = false;
         if (!U.simT) U.simT = st - U.delay;
         U.buf.push({ t: st, s: m });
         if (U.buf.length > 90) U.buf.shift();
         predSync(m);
         if (m.over) { U.over = true; U.winner = m.w; }
+        break;
+      }
+      case 'hcheck': {
+        // ★ 双端确认: 对方那边说"这一枪打中你了"。
+        //   我核的不是"那一刻我在哪"(那个坐标本来就是对方看到的位置, 必然通过),
+        //   而是"我自己的屏幕上, 有没有子弹真的压到我的车上"。
+        //   我的画面上看见子弹从旁边飞过去 → 否决, 不产生幽灵命中。
+        const hid = m.hid;
+        const seen = () => (U.hurtT && performance.now() - U.hurtT < 900) ? 1 : 0;
+        // ★ 远距离的子弹要飞好几百毫秒, 我的画面又比服务器落后一截。
+        //   只看一眼就否决 = 吞子弹。改成每 100ms 复查一次, 最多等 600ms:
+        //   中间任何一刻看到子弹压到我 → 立刻认; 整整 600ms 都没看见 → 才否决。
+        let tries = 0;
+        const poll = () => {
+          if (seen()) { send({ k: 'hres', hid, ok: 1 }); return; }
+          tries++;
+          if (tries >= 30) { send({ k: 'hres', hid, ok: 0 }); return; }
+          setTimeout(poll, 20);
+        };
+        if (seen()) send({ k: 'hres', hid, ok: 1 });
+        else setTimeout(poll, 20);
+        break;
+      }
+      case 'pong': {
+        const rtt = performance.now() - m.t;
+        if (rtt > 0 && rtt < 3000) U.rtt = U.rtt ? U.rtt * 0.75 + rtt * 0.25 : rtt;
         break;
       }
       case 'rematch':
@@ -2770,8 +2936,31 @@ const NET = (function () {
   function applyEvents(evs) {
     if (!evs || !evs.length) return;
     for (const e of evs) {
-      if (e.k === 'boom') addExplosion(e.x, e.y, 34, 0.36);
+      if (e.k === 'boom') {
+        // 本地预测的那颗子弹已经在这一下炸过了(服务器这次 boom 是同一件事的回声), 吃掉它,
+        // 否则一次击杀会看到两团爆炸 —— RTT 一秒多的时候两团间隔还特别明显
+        const lb = U.lastBoom;
+        if (lb && e.x !== undefined && performance.now() - lb[0] < 1500 &&
+            Math.abs(e.x - lb[1]) < 56 && Math.abs(e.y - lb[2]) < 56) {
+          U.lastBoom = null;
+          continue;
+        }
+        addExplosion(e.x, e.y, 34, 0.36);
+      }
       else if (e.k === 'spark') smallSparks(e.x, e.y);
+      else if (e.k === 'brick') {
+        // 砖被打掉: 清格 + 撒碎屑。以前这里什么都不做, 所以看不到对手打爆墙的特效,
+        // 砖只是"某帧忽然没了"。自己的那颗砖本地已经炸过了(U.pb 里还留着), 不再重复撒。
+        const key = e.r + ',' + e.c;
+        const mineAte = !!(U.pb && U.pb.has(key));
+        if (U.pb) U.pb.delete(key);
+        if (grid && grid[e.r] && grid[e.r][e.c]) grid[e.r][e.c].t = T_EMPTY;
+        if (!mineAte) {
+          for (let q = 0; q < 4; q++) {
+            FX.push({ x: e.c * P_CELL + 6 + q * 6, y: e.r * P_CELL + 8 + (q % 2) * 10, age: 0, dur: 0.22 });
+          }
+        }
+      }
       else if (e.k === 'base') addExplosion(e.x, e.y, 64, 0.6);
     }
   }
@@ -2782,8 +2971,8 @@ const NET = (function () {
     PO.length = 0;
     FX.length = 0;
     B.length = 0;
-    P = { x: 193, y: 353, dir: 0, alive: true, spawnT: 0, power: false, shield: 0, invuln: 0, playerIndex: 1, color: '#57c020', isPlayer: true };
-    P2 = { x: 193, y: 33, dir: 2, alive: true, spawnT: 0, power: false, shield: 0, invuln: 0, playerIndex: 2, color: '#c03828', isPlayer: true };
+    P = { x: 193, y: 353, dir: 0, alive: true, spawnT: 0, power: false, shield: 0, invuln: 0, playerIndex: 1, color: '#57c020', isPlayer: true, speed: 88 };
+    P2 = { x: 193, y: 33, dir: 2, alive: true, spawnT: 0, power: false, shield: 0, invuln: 0, playerIndex: 2, color: '#c03828', isPlayer: true, speed: 88 };
     G.lives = 3;
     G.lives2 = 3;
     grid = null;
@@ -2802,6 +2991,20 @@ const NET = (function () {
       g.push(row);
     }
     grid = g;
+    // ★ 本地已经打掉的砖, 在服务器那份"还没更新到"的网格里先遮掉。
+    // 以前子弹打中砖块, 本地要等一个往返(服务器把新网格发回来)砖才消失 —— 那是 100ms 的迟钝感。
+    // 现在打中的瞬间本地就把它当空地, 之后的网格里如果还是砖就继续遮, 直到服务器确认(或 1 秒兜底)。
+    if (U.pb && U.pb.size) {
+      const nowT = performance.now();
+      for (const [k, ts] of Array.from(U.pb)) {
+        const [rr, cc] = k.split(',').map(Number);
+        if (nowT - ts > 260) { U.pb.delete(k); continue; }
+        const cell = g[rr] && g[rr][cc];
+        if (!cell) continue;
+        if (cell.t === T_BRICK) cell.t = T_EMPTY;
+        else U.pb.delete(k);           // 服务器已经确认没砖了
+      }
+    }
   }
 
   function lerpSnap(a, b, k) {
@@ -2835,22 +3038,36 @@ const NET = (function () {
   }
 
   /* ---- 本地预测: 自己的坦克立刻响应, 服务器快照只用来校正误差 ---- */
-  const P_SPEED = 62, P_TANK = 30, P_CELL = 32, P_W = 416, P_H = 416;
+  const P_SPEED = 88, P_TANK = 30, P_CELL = 32, P_W = 416, P_H = 416;
   const PDIRX = [0, 1, 0, -1], PDIRY = [-1, 0, 1, 0];
+
+  // 子弹能不能飞过这一格: 水、草不挡子弹(和单机一致), 只有砖/钢/基地挡
+  function pBulletSolid(r, c) {
+    if (r < 0 || c < 0 || r >= ROWS || c >= COLS) return true;
+    if (!grid || !grid[r] || !grid[r][c]) return true;
+    const t = grid[r][c].t;
+    return t === T_BRICK || t === T_STEEL || t === T_BASE;
+  }
 
   function pSolid(r, c) {
     if (r < 0 || c < 0 || r >= ROWS || c >= COLS) return true;
-    if (!grid) return false;
+    // grid 还没到时"未知一律当成墙": 宁可晚 50ms 能动, 也不能把墙当空地走进去
+    if (!grid) return true;
     const g = grid[r][c];
-    if (!g) return false;
+    if (!g) return true;
     const t = g.t;
+    // ★ 本地刚打掉、服务器还没确认的那几格: 显示上是空的(砖已经碎了), 但车还不能开进去。
+    // 否则本地开进去、服务器还是砖、拒绝采信, 差值越积越大 —— 表现就是"猛卡一下然后不停抽搐"。
+    // 等服务器网格确认了(U.pb 里撤掉)才真正可通行; 子弹不受影响, 已经穿得过去。
+    if (U.pb && U.pb.size) { const _ts = U.pb.get(r + ',' + c); if (_ts && performance.now() - _ts < 260) return true; }
     return t === T_BRICK || t === T_STEEL || t === T_WATER || t === T_BASE;
   }
 
   function pBlocked(x, y) {
     if (x < 0 || y < 0 || x + P_TANK > P_W || y + P_TANK > P_H) return true;
-    const c0 = Math.floor(x / P_CELL), c1 = Math.floor((x + P_TANK - 1) / P_CELL);
-    const r0 = Math.floor(y / P_CELL), r1 = Math.floor((y + P_TANK - 1) / P_CELL);
+    // 四周内缩 3px: 30px 车过 32px 通道时容许 3px 偏差(与服务端同一规则)
+    const c0 = Math.floor((x + 3) / P_CELL), c1 = Math.floor((x + P_TANK - 1 - 3) / P_CELL);
+    const r0 = Math.floor((y + 3) / P_CELL), r1 = Math.floor((y + P_TANK - 1 - 3) / P_CELL);
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (pSolid(r, c)) return true;
     return false;
   }
@@ -2867,64 +3084,250 @@ const NET = (function () {
 
   function pSnap(o, dir) {
     const cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+    const px = o.x, py = o.y;
     if (dir === 1) o.x = cl(Math.floor((o.x + P_TANK) / P_CELL) * P_CELL - P_TANK, 0, P_W - P_TANK);
     else if (dir === 3) o.x = cl(Math.floor(o.x / P_CELL) * P_CELL, 0, P_W - P_TANK);
     else if (dir === 2) o.y = cl(Math.floor((o.y + P_TANK) / P_CELL) * P_CELL - P_TANK, 0, P_H - P_TANK);
     else o.y = cl(Math.floor(o.y / P_CELL) * P_CELL, 0, P_H - P_TANK);
+    // 吸附目标本身就压在墙/水里 → 宁可不动, 也不能把车塞进去
+    if (pBlocked(o.x, o.y)) { o.x = px; o.y = py; }
+  }
+
+  /* ---- 自己子弹的本地预测: 客户端按下开火立刻出膛, 不等服务器快照 ---- */
+  /* 敌方子弹的提前量: 服务器时间比我的画面超前约 delay 毫秒, 子弹按 340px/s 再飞这么久,
+     就是它此刻真实的位置。只用于渲染和"我有没有被压到"的复核, 不参与任何伤害判定。 */
+  function leadXY(b, ms) {
+    const ticks = Math.max(0, Math.min(12, ms / 16.7));
+    const per = 340 / 60;
+    return {
+      x: b.x + Math.sign(b.vx) * per * ticks,
+      y: b.y + Math.sign(b.vy) * per * ticks,
+    };
+  }
+
+  /* 线段 (x0,y0)->(x1,y1) 是否与以 (bx,by) 为左上角、边长 sz 的方块相交(含边界) */
+  function segHitsBox(x0, y0, x1, y1, bx, by, sz) {
+    const dx = x1 - x0, dy = y1 - y0;
+    let t0 = 0, t1 = 1;
+    const p = [-dx, dx, -dy, dy];
+    const q = [x0 - bx, bx + sz - x0, y0 - by, by + sz - y0];
+    for (let i = 0; i < 4; i++) {
+      if (Math.abs(p[i]) < 1e-9) { if (q[i] < 0) return false; continue; }
+      const r = q[i] / p[i];
+      if (p[i] < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    return true;
+  }
+
+  function myBulletStep(dt) {
+    const o = U.pred;
+    const me = (U.side === 2) ? P2 : P;
+    if (!U.mb) U.mb = [];
+    if (!U.mbT) U.mbT = 0;
+    U.mbT -= dt;
+    // 开火输入: 与服务器同样的限制(0.45s 冷却, 同时 1 发)
+    const want = readFire() && U.st === 'play' && o.on && me && me.alive && !o.frozen;
+    if (want && U.mbT <= 0 && U.mb.length === 0) {
+      const [mx, my] = muzzle({ x: o.x, y: o.y, dir: o.dir });
+      U.mb.push({ x: mx, y: my, dx: PDIRX[o.dir], dy: PDIRY[o.dir], age: 0, seq: (U.seq || 0) + 1 });
+      U.mbT = 0.45;
+      FX.push({ x: mx, y: my, age: 0, dur: 0.06, mz: true });
+      try { SFX.shoot(); } catch (e) {}
+    }
+    for (let i = U.mb.length - 1; i >= 0; i--) {
+      const b = U.mb[i];
+      b.age += dt;
+      let rem = 340 * dt, dead = b.age > 1.4;
+      const opp = (U.side === 2) ? P : P2;
+      while (rem > 0 && !dead) {
+        const s = Math.min(6, rem); rem -= s;
+        b.x += b.dx * s; b.y += b.dy * s;
+        if (b.x < -8 || b.x > P_W + 8 || b.y < -8 || b.y > P_H + 8) { dead = true; break; }
+        if (pBulletSolid(Math.floor((b.y + b.dy * 4) / P_CELL), Math.floor((b.x + b.dx * 4) / P_CELL))) {
+          // 打中砖块: 本地立刻把它清掉(不等服务器回包), 记进 U.pb 由 setGridStr 继续遮
+          const br = Math.floor((b.y + b.dy * 4) / P_CELL);
+          const bc = Math.floor((b.x + b.dx * 4) / P_CELL);
+          if (grid && grid[br] && grid[br][bc] && grid[br][bc].t === T_BRICK) {
+            grid[br][bc].t = T_EMPTY;
+            if (!U.pb) U.pb = new Map();
+            U.pb.set(br + ',' + bc, performance.now());
+            for (let q = 0; q < 4; q++) {
+              FX.push({ x: bc * P_CELL + 6 + q * 6, y: br * P_CELL + 8 + (q % 2) * 10, age: 0, dur: 0.22 });
+            }
+          }
+          dead = true; break;
+        }
+        // 打中对方: 本地只把子弹收掉, 不在这里放爆炸。
+        // 本地用来判定的是"按朝向外推的对手位置", 它可能不在那; 一旦这里先炸一团,
+        // 就会出现"看着炸了、人没死", 紧接着真实判定(可能是你被打死)到达 —— 观感全乱。
+        // 真正的爆炸等服务器的 boom 事件来放, 位置和时机都是权威的。
+        // ★ 判定收紧: 以前给车身外扩 4px(等于 38x38), 边缘擦到就算命中, 偏松。
+        // 现在按真实 30x30 车身判, 并用"上一步到这一步"的线段做扫掠, 高速子弹不会穿过去。
+        if (opp && opp.alive && segHitsBox(b.x - b.dx * s, b.y - b.dy * s, b.x, b.y, opp.x, opp.y, PX)) {
+          dead = true;
+          // ★ 报给服务器: "这一枪我这边打中了"。
+          // 你在自己的画面上看到的是对手约 100ms 前的位置(插值缓冲), 服务器按"现在"算必然打空,
+          // 所以以前经常"明明打中了却不掉血"。服务器会拿对手最近 0.4 秒走过的位置核对这一枪,
+          // 对得上才算伤害 —— 既不冤枉也不放水。
+          // ★ 折中: 命中瞬间先给一个"打到了"的小火花(100ms, 不是爆炸), 手感立刻有反馈;
+          //   完整的爆炸仍然等服务器确认后才播 —— 这样既不会误以为炸了, 也不用干等那 150ms。
+          smallSparks(b.x, b.y);
+          send({ k: 'hit', x: Math.round(b.x), y: Math.round(b.y), lag: Math.round(((U.delay || 100) + (U.rtt || 80) / 2) * LAGK) });
+          break;
+        }
+      }
+      if (dead) U.mb.splice(i, 1);
+    }
+  }
+
+  function drawMyBullets() {
+    if (!U.mb) return;
+    for (const b of U.mb) {
+      const x = Math.round(b.x), y = Math.round(b.y);
+      const tx = Math.round(x - b.dx * 8), ty = Math.round(y - b.dy * 8);
+      oc.globalAlpha = 0.35;
+      oc.fillStyle = PAL[10];
+      oc.fillRect(tx, ty, 2, 2);
+      oc.fillRect(((tx + x) >> 1) - 1, ((ty + y) >> 1) - 1, 2, 2);
+      oc.globalAlpha = 1;
+      oc.fillStyle = PAL[4];
+      oc.fillRect(x - 4, y - 4, 8, 8);
+    }
   }
 
   function predSync(m) {
     const o = U.pred;
     const me = m.p && m.p[U.side];
     if (!me) return;
+    // 只认新帧: 乱序/重复的旧帧会把预测往后拽, 一帧就是一次"闪现"
+    const tk = m.tk || 0;
+    if (tk <= U.ltk) return;
+    U.ltk = tk;
     if (!me[4]) { o.on = false; return; }
     o.frozen = me[7] > 0;
     o.boost = me[6] > 0;
-    o.sx = me[0]; o.sy = me[1];   // 服务器权威坐标, 诊断用
-    if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.ex = 0; o.ey = 0; o.fx = 0; o.fy = 0; return; }
+    o.sx = me[0]; o.sy = me[1]; o.sdir = me[2];   // 服务器权威坐标/朝向, 脱困用
+    // 上行延迟: 服务器刚处理完第 me[8] 号输入, 那是我什么时候发的
+    if (me[8] && U.txT && U.txT.has(me[8])) {
+      const up = performance.now() - U.txT.get(me[8]);
+      if (up >= 0 && up < 8000) U.up = U.up ? U.up * 0.8 + up * 0.2 : up;
+      for (const k of U.txT.keys()) if (k <= me[8]) U.txT.delete(k);
+    }
+    if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.fx = 0; o.fy = 0; return; }
     const ex = me[0] - o.x, ey = me[1] - o.y;
     const ad = Math.abs(ex) + Math.abs(ey);
-    if (ad > 60) {
-      // 真跑偏了(重生/被冻/被墙顶住) → 硬对齐
-      o.x = me[0]; o.y = me[1]; o.ex = 0; o.ey = 0;
+    // 被冻住: 谁都不许动, 直接认服务器的坐标(差值仍交给画面补偿, 不闪现)
+    if (o.frozen) {
+      if (ad > 1) { o.fx = 0; o.fy = 0; o.x = me[0]; o.y = me[1]; o.dir = me[2]; }
       return;
     }
-    // 关键: 移动时本地预测必然领先服务器"一个单程延迟"的距离(62px/s × 0.2s ≈ 12px), 这是对的。
-    // 以前按误差往回拉, 每个快照都把车拽回几像素, 下一个快照又被推出去 → 移动中原地抽搐, 静止时不抖。
-    // 所以给小误差设死区, 只有明显跑偏才轻推回来。
-    if (ad > 26) { o.x += ex * 0.15; o.y += ey * 0.15; }
-    o.ex = 0; o.ey = 0;
+    if (ad > 140) {
+      // 真跑偏了(重生 / 被顶开): 直接对齐, 不留补偿。
+      // 以前留着 150ms 滑过去, 位移 100px 时等于以 600px/s 往回冲, 看起来就是"被拉回"。
+      // 重生本来就是瞬移, 秒到位反而最不碍眼。
+      o.fx = 0; o.fy = 0; o.stuckT = 0;
+      o.x = me[0]; o.y = me[1]; o.dir = me[2];
+      return;
+    }
+    // ★ 移动中一律不碰位置。
+    // 输入是按 TCP 顺序到达的, 服务器最终会沿着同一条路径走过来 —— 差的那几十像素只是"时间差",
+    // 不是"走错了"。以前超过 80px 就硬对齐, 隧道上行卡 1~2 秒时差值轻松破百, 于是人被拽回原地。
+    // 现在只在松手之后才慢慢往服务器对齐: 每帧最多 1.2px, 且始终朝"更近"的方向, 不会来回。
+    if (readDir() >= 0) return;
+    if (ad <= 6) return;
+    const lim = Math.min(ad - 6, 1.2);
+    const k = lim / ad;
+    o.x += ex * k; o.y += ey * k;
   }
 
   function predStep(dt) {
     const o = U.pred;
     if (!o.on || U.st !== 'play') return;
-    const k = Math.pow(0.05, dt);       // 误差平滑收敛, 不做瞬移
-    o.ex *= k; o.ey *= k;
-    // 转向吸附的视觉补偿: 吸附是瞬时跳一格的, 直接画出来就是"闪现"; 用几十毫秒滑过去
-    const kf = Math.pow(0.004, dt);
-    o.fx *= kf; o.fy *= kf;
-    if (Math.abs(o.fx) < 0.15) o.fx = 0;
-    if (Math.abs(o.fy) < 0.15) o.fy = 0;
+    // ★ 断流看门狗: 1.2 秒没收到任何快照, 就不要再自己往前推了。
+    // 以前服务器停了(对局结束 / 链路卡住)客户端还在照常预测, 人能开着车在冻结的世界里跑出几十像素,
+    // 等一停手又按"停手后对齐"的规则滑回去 —— 这就是"莫名回退"。现在直接原地冻住, 并提示等待。
+    if (U.lastSnapAt && performance.now() - U.lastSnapAt > 2000) {
+      // 阈值从 1.2s 提到 2s: 1 秒多的抖动很常见(隧道重连/GC), 以前一到 1.2s 就整车冻住,
+      // 看起来就是"车突然卡在原地"。现在这段时间继续本地预测, 数据一回来服务器会采信我的位置,
+      // 不会再出现"走了一段又被拉回去"。只有真断线(2s)才停手并提示。
+      U.stall = true;
+      // 只冻住, 不切到服务器坐标: 一帧从预测位置跳到服务器位置会是一下几十像素的闪现。
+      // 等数据回来, 由正常的对齐逻辑(差值过大时一次性对齐)接上。
+      return;
+    }
+    // 误差补偿量: 一次只消化一个轴, 且限速不高于车速。
+    // 以前两轴同时指数衰减, 采样里就是 dx=1.5/dy=1.5 连续七八帧 —— 观感是"突然往斜前方滑一段"。
+    // 这游戏里车只能走直角, 所以先横向对齐车道, 再顺行进方向补齐; 速度按车速上限线性走, 像车自己开回来。
+    // 误差补偿量(只在硬对齐/脱困后用): 两轴同时、匀速、非常短。
+    // 经验: 37px 这种一次性归位, 分段慢慢走(先横后竖)反而两次都看得见, 拖长了还像漂移。
+    // 620px/s 走完 37px 只要 60ms, 观感是轻微一下, 看不出方向; 也不会两轴长时间同动成斜线。
+    const corrStep = 620 * dt;
+    if (Math.abs(o.fx) > 0.05) o.fx -= Math.sign(o.fx) * Math.min(Math.abs(o.fx), corrStep);
+    else o.fx = 0;
+    if (Math.abs(o.fy) > 0.05) o.fy -= Math.sign(o.fy) * Math.min(Math.abs(o.fy), corrStep);
+    else o.fy = 0;
     if (o.frozen) return;
+    const me = (U.side === 2) ? P2 : P;
+    if (!me || !me.alive) return;
     const d = readDir();
     if (d < 0) return;
-    if (d !== o.dir) {
-      o.dir = d;
-      const px = o.x, py = o.y;
-      pAlign(o, d);
-      o.fx += px - o.x; o.fy += py - o.y;   // 记下跳变量, 画面慢慢补
+    // 直接把车的坐标放到预测状态上, 调单机同一套 moveAxis 推演 —— 手感、转角吸附、撞墙全部一致
+    const bx = me.x, by = me.y, bdir = me.dir;
+    me.x = o.x; me.y = o.y; me.dir = o.dir;
+    me.speed = P_SPEED * (o.boost ? 1.55 : 1);
+    me.dir = d;
+    // 关键: 本地看到的对手是"半个往返之前"的位置(隧道下能差 40~50px)。
+    // 拿它做碰撞判定, 就会出现"服务器那边正被你挡着、本地却一路穿过去", 之后被强制拉回 = 回溯。
+    // 所以本地碰撞用"按对手朝向推算到现在"的位置。
+    const opp = (U.side === 2) ? P : P2;
+    const ox0 = opp.x, oy0 = opp.y, od0 = opp.dir;
+    if (opp && opp.alive && U.rtt > 40) {
+      const lead = Math.min(0.4, U.rtt / 2000);      // 单程延迟(秒)
+      let nx = opp.x, ny = opp.y;
+      let left = P_SPEED * lead;
+      const dx = PDIRX[od0] * 4, dy = PDIRY[od0] * 4;
+      while (left > 0) {
+        const tx = nx + dx, ty = ny + dy;
+        if (pBlocked(tx, ty)) break;
+        nx = tx; ny = ty; left -= 4;
+      }
+      opp.x = nx; opp.y = ny;
     }
-    let rem = P_SPEED * (o.boost ? 1.55 : 1) * dt;
-    const dx = PDIRX[d], dy = PDIRY[d];
-    let guard = 0;
-    while (rem > 0.0001 && guard++ < 32) {
-      const s = Math.min(1, rem);
-      rem -= s;
-      const nx = o.x + dx * s, ny = o.y + dy * s;
-      if (!pBlocked(nx, ny)) { o.x = nx; o.y = ny; }
-      else { pSnap(o, d); break; }
+    if (d === 0 || d === 2) moveAxis(me, 'v', d === 2 ? 1 : -1, dt);
+    else moveAxis(me, 'h', d === 1 ? 1 : -1, dt);
+    // 本地做碰撞用的对手是"按它朝向外推到现在"算出来的, 它一旦贴着墙/停住, 外推就不准,
+    // 本地坦克会被一辆实际上不在那儿的车顶住 —— 采样里就这样原地冻了 1.6 秒, 服务器那边我一直在走,
+    // 最后差值破 140 被硬拽上去, 这就是"卡一下然后闪一下"。连续卡住 80ms 就放过这一帧:
+    // 允许从它身上穿过, 宁可短暂重叠, 也不能让人凭空停住。
+    const movedNow = Math.abs(me.x - o.x) + Math.abs(me.y - o.y) > 0.05;
+    if (movedNow) o.stuckT = 0;
+    else {
+      o.stuckT = (o.stuckT || 0) + dt;
+      // ★ 这里以前有个"卡住 80ms 就从对手身上穿过去"的补丁, 已经删掉。
+      // 它让本地穿过对手, 服务器(有真实碰撞)却过不去 —— 采样里就是这样: 服务器停在 (224,160),
+      // 本地一路走到 (288,83), 差 140px 再硬拍回来, 表现就是闪电现 + 子弹从不存在的位置打出去(吞子弹)。
+      // 现在位置以本地为准、由服务器采信, 本地就该老老实实被对手挡住。
+      // ★ 通用脱困: 预测被任何东西卡住 250ms(砖/钢/水/把自己挤进格子边缘), 就以服务器坐标为准,
+      // 差值交给画面补偿在约 125ms 内滑过去。以前不脱困的话会一直冻着, 误差爬到 140px 再一次性
+      // 瞬移过去 —— 那就是"打了一炮然后被瞬移到另一处"。滑过去是这里能做到的最好结果。
+      if (o.stuckT > 0.25) {
+        const gap = o.sx == null ? 0 : Math.abs(o.x - o.sx) + Math.abs(o.y - o.sy);
+        // ★ 阈值从 40 提到 120。现在服务器会采信本地位置(最远 96px), 40~96 这一段
+        // 服务器自己会跟过来, 本地根本不该动 —— 一动就是"打掉砖块往下走, 车斜着挪一段"。
+        // 只有 120px 以上这种真跑飞了的情况才处理, 且一帧到位(不再滑), 免得又变成漂移。
+        if (gap > 120) {
+          o.fx = 0; o.fy = 0;
+          o.x = o.sx; o.y = o.sy;
+          me.x = o.sx; me.y = o.sy;
+          if (o.sdir != null) { o.dir = o.sdir; me.dir = o.sdir; }
+        }
+        o.stuckT = 0;
+      }
     }
+    o.x = me.x; o.y = me.y; o.dir = me.dir;
+    me.x = bx; me.y = by; me.dir = bdir;
+    if (opp) { opp.x = ox0; opp.y = oy0; opp.dir = od0; }
   }
 
   function pickSnap() {
@@ -2955,30 +3358,42 @@ const NET = (function () {
     G.lives = a[3]; P.alive = !!a[4]; P.shield = a[5]; P.invuln = a[5];
     P2.x = b[0]; P2.y = b[1]; P2.dir = b[2];
     G.lives2 = b[3]; P2.alive = !!b[4]; P2.shield = b[5]; P2.invuln = b[5];
+    P.fr = a[7] > 0; P2.fr = b[7] > 0;   // 冰冻状态(画冰壳用)
     B.length = 0;
+    let mineN = 0;
     for (const bl of s.b) {
       const who = bl[3] === 1 ? P : P2;
       const dv = [[0, -1], [1, 0], [0, 1], [-1, 0]][bl[2]] || [0, 0];
       B.push({ x: bl[0], y: bl[1], vx: dv[0] * 8, vy: dv[1] * 8, who, dir: bl[2] });
+      if (bl[3] === U.side) mineN++;
     }
     // 道具
     PO.length = 0;
-    if (s.i) for (const it of s.i) PO.push({ x: it[0], y: it[1], kind: ['speed', 'shield', 'freeze'][it[2]] || 'speed', age: 0 });
+    if (s.i) for (const it of s.i) {
+      // 本地已经吃到的道具先藏起来, 不等服务器那 500ms(1.5s 后自动失效, 不会永久消失)
+      const key = it[0] + ',' + it[1];
+      if (U.gone && U.gone.has(key) && performance.now() - U.gone.get(key) < 1500) continue;
+      PO.push({ x: it[0], y: it[1], kind: ['speed', 'shield', 'freeze'][it[2]] || 'speed', age: 0 });
+    }
+    // 服务器确认"我这颗子弹已经没了" → 本地这颗也收掉, 免得穿墙飞。
+    // ★ 但要带上 ack 判定: 服务器读到的这颗"没了", 可能发生在我的开火输入到达之前 ——
+    // 那时 mineN=0 会把刚打出去、还在路上的那颗本地子弹一起清掉, 表现就是"吞子弹"。
+    // 只收掉"服务器已经处理过我那次开火"的子弹(seq <= ackN), 更新的那颗继续本地飞。
+    const ackN = (a[8] != null ? a[8] : 0);
+    if (U.mb) {
+      if (U.srvMine && mineN === 0) U.mb = U.mb.filter(bb => (bb.seq || 0) > ackN);
+      U.srvMine = mineN;
+    }
   }
 
   function readDir() {
+    // 与单机 updatePlayer 完全同样的优先级(左 > 右 > 上 > 下), 手感才对得上
     const k = U.keys;
-    const cands = [[0, ['ArrowUp', 'w', 'W']], [1, ['ArrowRight', 'd', 'D']], [2, ['ArrowDown', 's', 'S']], [3, ['ArrowLeft', 'a', 'A']]];
-    let best = -1, bestOrd = -1;
-    for (const c of cands) {
-      for (const key of c[1]) {
-        if (k[key]) {
-          const o = U.order[key] || 0;
-          if (o > bestOrd) { bestOrd = o; best = c[0]; }
-        }
-      }
-    }
-    return best;   // 多个方向同时按住时, 最后一次按下的生效
+    if (k['ArrowLeft'] || k['a'] || k['A']) return 3;
+    if (k['ArrowRight'] || k['d'] || k['D']) return 1;
+    if (k['ArrowUp'] || k['w'] || k['W']) return 0;
+    if (k['ArrowDown'] || k['s'] || k['S']) return 2;
+    return -1;
   }
 
   function readFire() {
@@ -2986,14 +3401,50 @@ const NET = (function () {
     return !!(k[' '] || k['j'] || k['J']);
   }
 
+  /* ---- 位置同步: 让服务器认我本地算出来的位置 ----
+     以前是"服务器权威 + 客户端硬对齐", 两边一旦差一个车道(32px), 客户端就得跳一下 ——
+     调快是闪现, 调慢是漂移, 没有第三个选项。现在反过来: 我每 5 帧(约 12Hz)把本地位置报上去,
+     服务器校验(不卡墙、不压住对方、偏差 ≤48px)通过就直接采信。
+     这样我的画面完全不动, 被纠正的是服务器那台; 对手看到的是插值后的平滑滑动。 */
+  function sendSync() {
+    if (U.st !== 'play' || !U.ws || U.ws.readyState !== 1) return;
+    const o = U.pred;
+    if (!o || !o.on) return;
+    U.syncN = (U.syncN || 0) + 1;
+    // ★ 12Hz → 30Hz: 服务器几乎每帧都拿到我的真实位置, 不再自己用输入重算一遍。
+    //   以前 12Hz, 服务器在两包之间自己算, 算出来的位置和我对不上(横向差 5~14px),
+    //   下一个包又被改回来 —— 对面看到的我就是每秒来回抖十几下的抽搐。
+    if (U.syncN % 2) return;
+    send({
+      k: 'sync',
+      x: Math.round(o.x * 10) / 10,
+      y: Math.round(o.y * 10) / 10,
+      d: o.dir,
+    });
+  }
+
   function sendInput() {
     if (U.st !== 'play' || !U.ws || U.ws.readyState !== 1) return;
     const ds = readDir();
     const d = ds < 0 ? -1 : ds;
     const f = readFire();
-    if (d === U.lastD && f === U.lastF) return;
-    U.lastD = d; U.lastF = f;
-    send({ k: 'i', d, f });
+    const at = performance.now();
+    // 状态没变也每 400ms 重发一次: 万一某条输入丢了, 坦克会一直朝一个方向漂
+    const beat = at - (U.beatAt || 0) > 400;
+    if (d === U.lastD && f === U.lastF && !beat) return;
+    U.lastD = d; U.lastF = f; U.beatAt = at;
+    U.seq = (U.seq || 0) + 1;
+    // 转向那一帧把"我的横向坐标"一起送过去, 服务器从同一个数算 round(co/CELL),
+    // 两边就不会一条吸到 160、一条吸到 192(差一格, 之后一路滚成回溯)
+    let ax = null;
+    if (U.pred && U.pred.on) {
+      if (d === 0 || d === 2) ax = Math.round(U.pred.x * 10) / 10;
+      else if (d === 1 || d === 3) ax = Math.round(U.pred.y * 10) / 10;
+    }
+    if (!U.txT) U.txT = new Map();
+    U.txT.set(U.seq, at);
+    if (U.txT.size > 40) { const k0 = U.txT.keys().next().value; U.txT.delete(k0); }
+    send({ k: 'i', d, f, n: U.seq, ax });
   }
 
   /* ---------------- 绘制 ---------------- */
@@ -3059,22 +3510,59 @@ const NET = (function () {
     drawText(oc, 'ESC = CANCEL', 0, 392, 2, 1, 'center');
   }
 
+  /* ★ 双端确认: 我在自己画面上"看见敌方子弹压到我"的时刻, 只做记录不参与任何本地判定 */
+  function trackHurt() {
+    if (U.st !== 'play') return;
+    const me = (U.side === 2) ? P2 : P;
+    if (!me || !me.alive) return;
+    const TOL = 8;
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i];
+      if (!b.who || b.who === me) continue;      // 只看敌人的子弹
+      const lp = leadXY(b, Math.min(90, (U.delay || 60) * 0.8));
+      if (lp.x > me.x - TOL && lp.x < me.x + PX + TOL &&
+          lp.y > me.y - TOL && lp.y < me.y + PX + TOL) {
+        U.hurtT = performance.now();
+        return;
+      }
+    }
+  }
+
   function drawPlay(now) {
     const s = pickSnap();
     if (s) applySnap(s);
+    if (U.stall) drawText(oc, 'WAIT SERVER', 0, P_H / 2 - 4, 2, 13, 'center');
     // 只有"我这台坦克"才吃本地预测：房主是 P(绿), 加入者是 P2(红)
     if (s && U.pred.on) {
       const me = (U.side === 2) ? P2 : P;
+      netMyTank = me;
       if (me && me.alive) {
         me.x = U.pred.x + U.pred.fx;
         me.y = U.pred.y + U.pred.fy;
         me.dir = U.pred.dir;
       }
     }
+    // ★ 每帧记录"我屏幕上有没有子弹压到我" —— 双端确认的复核依据。
+    trackHurt();
     if (s) {
-      const dx = Math.abs(P.x - _lx);
-      if (_lx && dx < 80) _mj = Math.max(_mj, dx);
+      const dxk = Math.abs(P.x - _lx);
+      if (_lx && dxk < 80) _mj = Math.max(_mj, dxk);
       _lx = P.x; _mj *= 0.997;
+    }
+    // 对手位置轻缓动(只影响绘制, 不参与任何判定): 对手没有本地预测, 完全靠插值,
+    // 快照间隔一抖就显得"卡"; 这里补一层短缓动, 顺带把 ±1px 的取样噪声吃掉。
+    if (s && U.pred.on) {
+      if (!U.pv) U.pv = {};
+      const foe = (U.side === 2) ? P : P2;
+      const key = (U.side === 2) ? 1 : 2;
+      const pv = U.pv[key];
+      if (!pv || Math.abs(pv.x - foe.x) + Math.abs(pv.y - foe.y) > 40) {
+        U.pv[key] = { x: foe.x, y: foe.y };     // 重生/大跳: 直接跟上, 不许滑
+      } else {
+        pv.x += (foe.x - pv.x) * 0.38;
+        pv.y += (foe.y - pv.y) * 0.38;
+        foe.x = pv.x; foe.y = pv.y;
+      }
     }
 
     bg();
@@ -3098,8 +3586,10 @@ const NET = (function () {
       oc.drawImage(SPR.ground, 0, 0);
       oc.drawImage(trackCv, 0, 0);
       drawGrid(now);
-      for (const p of PO) drawPowerup(p);
+      for (const p of PO) drawItem3(p);
       drawEntities(now);
+      drawIce(P); drawIce(P2);
+      drawMyBullets();
       oc.restore();
     }
 
@@ -3111,7 +3601,7 @@ const NET = (function () {
       const myT = (U.side === 2 && P2) ? P2 : P;
       drawText(oc, 'X' + Math.round(myT.x) + ' Y' + Math.round(myT.y) + ' S' + U.side, 8, 394, 1, 10, 'left');
       drawText(oc, 'D' + Math.round(U.delay) + ' E' + Math.round((U.newestT - U.delay) - U.simT) + ' N' + U.buf.length, 8, 404, 1, 11, 'left');
-      drawText(oc, 'J' + _mj.toFixed(2) + ' F' + Math.round(U.fps) + ' T' + Math.round(U.simT % 10000), 8, 414, 1, 8, 'left');
+      drawText(oc, 'R' + Math.round(U.rtt) + ' U' + Math.round(U.up) + ' F' + Math.round(U.fps) + ' B' + (U.mb ? U.mb.length : 0), 8, 414, 1, 8, 'left');
       const lt = U.buf.length ? U.buf[U.buf.length - 1].s : null;
       if (lt && lt.p) drawText(oc, 'dG' + Math.round(P.x) + ',' + Math.round(P.y) + ' dR' + Math.round(P2 ? P2.x : 0) + ',' + Math.round(P2 ? P2.y : 0), 8, 424, 1, 10, 'left');
     }
@@ -3207,9 +3697,23 @@ const NET = (function () {
     }
     // 播放头已经贴到最新帧 = 缓冲不够, 立刻加余量(链路抖动时最有效)
     if (U.newestT && U.simT > U.newestT - TICK_MS_C * 1.5) {
-      U.delay = Math.min(260, U.delay + 400 * dt);
+      U.delay = Math.min(220, U.delay + 500 * dt);
     }
     predStep(dt);
+    myBulletStep(dt);
+    // 本地吃掉道具: 撞上就先藏起来(服务器 500ms 后才确认)
+    if (U.st === 'play' && U.pred.on) {
+      const me = (U.side === 2) ? P2 : P;
+      if (me && me.alive) {
+        if (!U.gone) U.gone = new Map();
+        for (const p of PO) {
+          if (me.x < p.x + 16 && me.x + 30 > p.x && me.y < p.y + 16 && me.y + 30 > p.y) {
+            U.gone.set(Math.round(p.x) + ',' + Math.round(p.y), performance.now());
+          }
+        }
+        if (U.gone.size > 12) U.gone.clear();
+      }
+    }
     // 联机模式下特效没人推进, 必须在这里老化, 否则爆炸/火花会永远留在原地
     for (let i = FX.length - 1; i >= 0; i--) {
       FX[i].age += dt;
@@ -3217,6 +3721,12 @@ const NET = (function () {
     }
     // 键盘持续状态 -> 输入发送
     sendInput();
+    sendSync();
+    // 每 1.5s 测一次往返延迟(自己的时钟, 不依赖对表)
+    if (U.st === 'play' && performance.now() - (U.pingAt || 0) > 1500) {
+      U.pingAt = performance.now();
+      send({ k: 'ping', t: U.pingAt });
+    }
     if (U.st === 'play') { traceSample(); updateParts(dt); }
   }
 
@@ -3233,6 +3743,8 @@ const NET = (function () {
       Math.round(U.delay),                          // 6 缓冲
       Math.round(o.sx * 10) / 10, Math.round(o.sy * 10) / 10,     // 7,8 我方服务器坐标
       Math.round(o.x * 10) / 10, Math.round(o.y * 10) / 10,       // 9,10 预测坐标
+      Math.round(U.up || 0),                         // 11 上行延迟
+      Math.round(U.rtt || 0), U.seq || 0,            // 12,13 RTT / 已发输入号
     ]);
     if (U.tr.length > 420) U.tr.shift();
   }
@@ -3349,5 +3861,5 @@ const NET = (function () {
     sendInput();
   }
 
-  return { open, close, update, draw, key, keyup };
+  return { open, close, update, draw, key, keyup, lead: leadXY, delayMs: () => (U.delay || 60) };
 })();

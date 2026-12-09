@@ -906,17 +906,26 @@ const PKR = (() => {
     oc.strokeStyle = CYAN; oc.lineWidth = 2; oc.strokeRect(px + 1, py + 1, pw - 2, ph - 2);
     oc.fillStyle = YEL; oc.fillRect(px, py, pw, 3);
 
-    if (!res){ drawText(oc, 'GOOD LUCK', 0, 200, 2, 2, 'center'); return; }
+    if (!res || !res.pots || !res.pots.length){
+      drawText(oc, 'HAND OVER', 0, 200, 2, 4, 'center');
+      drawText(oc, 'ENTER = NEXT HAND   ESC = MENU', 0, 372, 2, 15, 'center');
+      return;
+    }
     let ty = py + 22;
     const main = res.pots[res.pots.length - 1];
+    const hands = res.hands || [];
+    if (!main || !main.winners || !main.winners.length){
+      drawText(oc, 'HAND OVER', 0, 200, 2, 4, 'center');
+      return;
+    }
     const split = main.winners.length > 1;
     drawText(oc, split ? 'SPLIT POT' : 'WINNER', 0, ty, 2, 4, 'center'); ty += 22;
     for (const w of main.winners){
       const nm = isNet ? 'P' + (w + 1) + (w === U.seat ? ' (YOU)' : '') : NAMES_AI[w];
-      const hand = res.hands.find(h => h.i === w);
+      const hand = hands.find(h => h.i === w);
       drawText(oc, nm + '  +' + Math.floor(main.amt / main.winners.length), 0, ty, 2, w === (isNet ? U.seat : 0) ? 10 : 15, 'center');
-      if (hand) drawText(oc, hand.name, 0, ty + 18, 2, 4, 'center');
-      ty += 44;
+      if (hand) drawText(oc, hand.name, 0, ty + 22, 2, 4, 'center');
+      ty += 50;
       // 赢家底牌
       if (hand){
         drawCard(233, ty - 4, true, hand.hole[0], false);
