@@ -2622,6 +2622,7 @@ const NET = (function () {
     delay: 110,        // 自适应插值缓冲(ms)
     lat: [],           // 到达抖动采样
     gap: [],           // 到达间隔采样
+    pred: { on: false, x: 0, y: 0, dir: 0, ex: 0, ey: 0, frozen: false },
     lastAt: 0,
     oppOff: false,
     peerRem: false,
@@ -2690,6 +2691,7 @@ const NET = (function () {
     U.lastD = -9;
     U.lastF = null;
     U.sig = '';
+    U.pred.on = false;
     U.over = false;
     U.winner = 0;
     U.peerRem = false;
@@ -2737,6 +2739,7 @@ const NET = (function () {
         if (!U.simT) U.simT = st - U.delay;
         U.buf.push({ t: st, s: m });
         if (U.buf.length > 45) U.buf.shift();
+        predSync(m);
         if (m.over) { U.over = true; U.winner = m.w; }
         break;
       }
@@ -2818,6 +2821,78 @@ const NET = (function () {
       }
     }
     return out;
+  }
+
+  /* ---- 本地预测: 自己的坦克立刻响应, 服务器快照只用来校正误差 ---- */
+  const P_SPEED = 62, P_TANK = 30, P_CELL = 32, P_W = 416, P_H = 416;
+  const PDIRX = [0, 1, 0, -1], PDIRY = [-1, 0, 1, 0];
+
+  function pSolid(r, c) {
+    if (r < 0 || c < 0 || r >= ROWS || c >= COLS) return true;
+    if (!grid) return false;
+    const g = grid[r][c];
+    if (!g) return false;
+    const t = g.t;
+    return t === T_BRICK || t === T_STEEL || t === T_WATER || t === T_BASE;
+  }
+
+  function pBlocked(x, y) {
+    if (x < 0 || y < 0 || x + P_TANK > P_W || y + P_TANK > P_H) return true;
+    const c0 = Math.floor(x / P_CELL), c1 = Math.floor((x + P_TANK - 1) / P_CELL);
+    const r0 = Math.floor(y / P_CELL), r1 = Math.floor((y + P_TANK - 1) / P_CELL);
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (pSolid(r, c)) return true;
+    return false;
+  }
+
+  function pAlign(o, dir) {
+    if (dir === 0 || dir === 2) {
+      const nx = Math.round((o.x - 1) / P_CELL) * P_CELL + 1;
+      if (!pBlocked(nx, o.y)) o.x = nx;
+    } else {
+      const ny = Math.round((o.y - 1) / P_CELL) * P_CELL + 1;
+      if (!pBlocked(o.x, ny)) o.y = ny;
+    }
+  }
+
+  function pSnap(o, dir) {
+    const cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+    if (dir === 1) o.x = cl(Math.floor((o.x + P_TANK) / P_CELL) * P_CELL - P_TANK, 0, P_W - P_TANK);
+    else if (dir === 3) o.x = cl(Math.floor(o.x / P_CELL) * P_CELL, 0, P_W - P_TANK);
+    else if (dir === 2) o.y = cl(Math.floor((o.y + P_TANK) / P_CELL) * P_CELL - P_TANK, 0, P_H - P_TANK);
+    else o.y = cl(Math.floor(o.y / P_CELL) * P_CELL, 0, P_H - P_TANK);
+  }
+
+  function predSync(m) {
+    const o = U.pred;
+    const me = m.p && m.p[U.side];
+    if (!me) return;
+    if (!me[4]) { o.on = false; return; }
+    o.frozen = me[7] > 0;
+    if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.ex = 0; o.ey = 0; return; }
+    const ex = me[0] - o.x, ey = me[1] - o.y;
+    if (Math.abs(ex) + Math.abs(ey) > 70) { o.x = me[0]; o.y = me[1]; o.ex = 0; o.ey = 0; }
+    else { o.ex = ex; o.ey = ey; }
+  }
+
+  function predStep(dt) {
+    const o = U.pred;
+    if (!o.on || U.st !== 'play') return;
+    const k = Math.pow(0.05, dt);       // 误差平滑收敛, 不做瞬移
+    o.ex *= k; o.ey *= k;
+    if (o.frozen) return;
+    const d = readDir();
+    if (d < 0) return;
+    if (d !== o.dir) { o.dir = d; pAlign(o, d); }
+    let rem = P_SPEED * dt;
+    const dx = PDIRX[d], dy = PDIRY[d];
+    let guard = 0;
+    while (rem > 0.0001 && guard++ < 32) {
+      const s = Math.min(1, rem);
+      rem -= s;
+      const nx = o.x + dx * s, ny = o.y + dy * s;
+      if (!pBlocked(nx, ny)) { o.x = nx; o.y = ny; }
+      else { pSnap(o, d); break; }
+    }
   }
 
   function pickSnap() {
@@ -2950,6 +3025,11 @@ const NET = (function () {
   function drawPlay(now) {
     const s = pickSnap();
     if (s) applySnap(s);
+    if (s && U.pred.on && P.alive) {
+      P.x = U.pred.x + U.pred.ex;
+      P.y = U.pred.y + U.pred.ey;
+      P.dir = U.pred.dir;
+    }
     if (s) {
       const dx = Math.abs(P.x - _lx);
       if (_lx && dx < 80) _mj = Math.max(_mj, dx);
@@ -3078,6 +3158,7 @@ const NET = (function () {
     } else if (U.simT) {
       U.simT += dt * 1000;
     }
+    predStep(dt);
     // 键盘持续状态 -> 输入发送
     sendInput();
     if (U.st === 'play' || U.st === 'result') {
