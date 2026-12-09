@@ -1378,7 +1378,7 @@ function update(dt){
   G.stateT += dt;
   tickMusic(dt);
 
-  if (G.state === 'net'){ try { NET.update(dt); } catch (e) { document.title = 'UPERR:' + e.message; } return; }
+  if (G.state === 'net'){ NET.update(dt); return; }
   if (G.state === 'title') return;
   if (G.state === 'confirm') return;      // 二次确认框: 暂停一切推进
   if (G.state === 'intro'){
@@ -2973,7 +2973,6 @@ const NET = (function () {
 
   /* ---------------- 生命周期 ---------------- */
   function open() {
-    try { document.title = 'NET_OPEN'; } catch (e) {}
     U.st = 'menu';
     U.idx = 0;
     U.err = '';

@@ -35,6 +35,13 @@ const MIME = {
 /* ---------------- 静态 ---------------- */
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (p === '/_rooms') {
+    const list = [];
+    for (const [code, room] of rooms) list.push({ code, slots: room.slots.map(s => (s && s.ws ? 'on' : s && s.token ? 'off' : '-')), started: room.started });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+    res.end(JSON.stringify({ pid: process.pid, uptime: Math.round(process.uptime()), rooms: list }));
+    return;
+  }
   if (p === '/') p = '/index.html';
   const file = path.join(ROOT, path.normalize(p).replace(/^(\.\.[\/\\])+/, ''));
   if (!file.startsWith(ROOT)) { res.writeHead(403); res.end('forbidden'); return; }

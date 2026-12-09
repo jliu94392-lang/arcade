@@ -7,3 +7,4 @@ server/_lrkey
 server/_lrkey.pub
 server/cloudflared.exe
 .DS_Store
+_*.js
