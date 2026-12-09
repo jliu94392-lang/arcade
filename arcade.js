@@ -138,6 +138,8 @@ function drawText(ctx, str, x, y, sc, col, align, outCol = 0){
 // 得到硬边像素字, 再按 sc 放大, 观感和旁边的英文字是同一套。
 const CJK_SIZE = 22;                      // 主菜单大字号
 const CJK_SMALL = 14;                     // 游戏内小字号
+const BAR_CJK = 12;                       // 底部滚动条: 比正文再小一号, 与 2px 英文块视觉等重
+const BAR_CJK_Y = 396;                    // 12px 字落在英文 394~408 的同一基线上
 const CJK_FAMILY = '"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Heiti SC","Noto Sans CJK SC",sans-serif';
 const _cjkCache = new Map();
 function cjkBitmap(ch, size){
@@ -460,7 +462,7 @@ function drawArcadeMenu(){
   let w = 0;
   for (const ch of msg){
     const cj = /[\u3400-\u4dbf\u4e00-\u9fff]/.test(ch);
-    const gw = cj ? CJK_SMALL + 2 : 12;
+    const gw = cj ? BAR_CJK + 2 : 12;
     glyphs.push({ ch, cj, gx: w, gw });
     w += gw;
   }
@@ -478,13 +480,13 @@ function drawArcadeMenu(){
         continue;
       }
       if (it.cj){
-        const b = cjkBitmap(ch, CJK_SMALL);
+        const b = cjkBitmap(ch, BAR_CJK);
         oc.fillStyle = PAL[10];
         for (let r = 0; r < b.rows.length; r++){
           const line = b.rows[r];
           if (!line) continue;
           for (let c = 0; c < line.length; c++)
-            if (line[c]) oc.fillRect(gx + c, 390 + r, 1, 1);
+            if (line[c]) oc.fillRect(gx + c, BAR_CJK_Y + r, 1, 1);
         }
         continue;
       }
@@ -676,6 +678,26 @@ cv.addEventListener('click', e => {
   const hit = langHitTest(px, py);
   if (hit) ARCADE.setLang(hit);
 });
+
+// 语言胶囊可以直接点: #game 是 pointer-events:none, 点击实际落在上层的 #frame 上,
+// 所以把 #frame 的坐标折回机台 1360x1440 → 屏幕槽位 → 530x440 再命中判定
+(function(){
+  const fr = document.getElementById('frame');
+  if (!fr) return;
+  const pick = e => {
+    if (ARCADE.cur) return;
+    const r = fr.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const cx = (e.clientX - r.left) / r.width * 1360;
+    const cy = (e.clientY - r.top) / r.height * 1440;
+    const px = (cx - 152) / 1060 * OX;
+    const py = (cy - 224) / 880 * OY;
+    if (px < 0 || py < 0 || px > OX || py > OY) return;
+    const hit = langHitTest(px, py);
+    if (hit) ARCADE.setLang(hit);
+  };
+  fr.addEventListener('pointerdown', pick, true);
+})();
 
 // 语言偏好: 上次选的记在本地, 下次进来沿用
 try {
