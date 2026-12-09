@@ -2731,8 +2731,8 @@ const NET = (function () {
           if (U.gap.length >= 10) {
             const g = U.gap.slice().sort((x, y) => x - y);
             const dev = Math.max(Math.abs(g[0] - TICK_MS_C), Math.abs(g[g.length - 1] - TICK_MS_C));
-            const want = Math.max(100, Math.min(220, 80 + dev * 1.4));
-            U.delay += (want - U.delay) * 0.04;
+            const want = Math.max(100, Math.min(260, 80 + dev * 1.4));
+            U.delay += (want - U.delay) * 0.10;
           }
         }
         U.lastAt = at;
@@ -2879,18 +2879,16 @@ const NET = (function () {
     o.boost = me[6] > 0;
     if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.ex = 0; o.ey = 0; o.bx = 0; o.by = 0; return; }
     const ex = me[0] - o.x, ey = me[1] - o.y;
-    if (Math.abs(ex) + Math.abs(ey) > 70) {
-      // 真跑偏了(重生/被冻/被顶住) → 硬对齐
-      o.x = me[0]; o.y = me[1]; o.ex = 0; o.ey = 0; o.bx = 0; o.by = 0;
+    const ad = Math.abs(ex) + Math.abs(ey);
+    if (ad > 60) {
+      // 真跑偏了(重生/被冻/被墙顶住) → 硬对齐
+      o.x = me[0]; o.y = me[1]; o.ex = 0; o.ey = 0;
       return;
     }
-    // 网络延迟会让"本地预测"永远领先服务器一个 单程延迟 的距离, 这是正常的, 不能把它当成误差去拉回,
-    // 否则每来一个快照就被拽回几像素, 表现为原地抽搐。用一条慢速基线吃掉这个恒定领先量。
-    o.bx += (ex - o.bx) * 0.02;
-    o.by += (ey - o.by) * 0.02;
-    const cx = ex - o.bx, cy = ey - o.by;
-    o.x += cx * 0.3;
-    o.y += cy * 0.3;
+    // 关键: 移动时本地预测必然领先服务器"一个单程延迟"的距离(62px/s × 0.2s ≈ 12px), 这是对的。
+    // 以前按误差往回拉, 每个快照都把车拽回几像素, 下一个快照又被推出去 → 移动中原地抽搐, 静止时不抖。
+    // 所以给小误差设死区, 只有明显跑偏才轻推回来。
+    if (ad > 26) { o.x += ex * 0.15; o.y += ey * 0.15; }
     o.ex = 0; o.ey = 0;
   }
 
@@ -2926,7 +2924,7 @@ const NET = (function () {
       const a0 = buf[li - 1], b0 = buf[li];
       const sp0 = Math.max(1, b0.t - a0.t);
       let k0 = (target - b0.t) / sp0;
-      if (k0 > 2) k0 = 2;
+      if (k0 > 1) k0 = 1;   // 最多外推 1 帧, 避免外推过头又被新快照拉回来(来回抽)
       return lerpSnap(a0.s, b0.s, 1 + k0);
     }
     let i = 0;
@@ -3188,9 +3186,10 @@ const NET = (function () {
       if (err > 1200) {
         U.simT = target;
       } else {
-        // 只在 ±18% 内调速: 原来 ±85%/-25% 会让画面速度忽快忽慢, 看起来就是抽帧
-        const rate = 1 + Math.max(-0.18, Math.min(0.18, err / 300));
-        U.simT += dt * 1000 * rate;
+        // 带死区: |误差| < 40ms 时严格 1.0 倍速播放, 不做任何调速 —— 以前一直在 ±18% 里微调,
+        // 移动速度就会忽快忽慢, 看起来像抽搐; 只有真的跑偏了才加减速追回来
+        const corr = Math.abs(err) < 40 ? 0 : Math.max(-0.18, Math.min(0.18, err / 300));
+        U.simT += dt * 1000 * (1 + corr);
       }
     } else if (U.simT) {
       U.simT += dt * 1000;
