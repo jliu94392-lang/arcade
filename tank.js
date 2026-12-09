@@ -2605,7 +2605,7 @@ const NET = (function () {
   'use strict';
 
   const TICK_MS_C = 1000 / 30;   // 与服务端 tick 一致
-  const NET_DELAY = 100;        // 插值缓冲(ms)
+  const NET_DELAY = 200;        // 插值缓冲基线(ms)
 
   const U = {
     st: 'menu',        // menu | host | wait | join | play | result
@@ -2619,6 +2619,8 @@ const NET = (function () {
     t: 0,
     simT: 0,           // 渲染时间轴(ms)，单调推进
     newestT: 0,        // 收到的最新服务器帧时间
+    delay: 200,        // 自适应插值缓冲(ms)
+    lat: [],           // 到达抖动采样
     oppOff: false,
     peerRem: false,
     meRem: false,
@@ -2634,6 +2636,8 @@ const NET = (function () {
   };
 
   const opt = ['CREATE ROOM', 'JOIN ROOM'];
+  const HUD = /(?:^|[?&])hud=1/.test(location.search);
+  let _lx = 0, _mj = 0;
   const MENU_Y = 268, MENU_GAP = 34;
 
   function wsURL() {
@@ -2673,6 +2677,8 @@ const NET = (function () {
     U.buf.length = 0;
     U.simT = 0;
     U.newestT = 0;
+    U.delay = 200;
+    U.lat.length = 0;
     U.sig = '';
     U.over = false;
     U.winner = 0;
@@ -2705,7 +2711,16 @@ const NET = (function () {
         // 服务器 tick 作时间轴；渲染时间只单调前进，靠调速追帧，绝不倒退
         const st = (m.tk || 0) * TICK_MS_C;
         if (st > U.newestT) U.newestT = st;
-        if (!U.simT) U.simT = st - NET_DELAY;
+        // 到达抖动采样：时钟偏移是常数，首尾差即抖动幅度；缓冲深度平滑跟随
+        U.lat.push(performance.now() - st);
+        if (U.lat.length > 60) U.lat.shift();
+        if (U.lat.length >= 12) {
+          let lo = Infinity, hi = -Infinity;
+          for (const v of U.lat) { if (v < lo) lo = v; if (v > hi) hi = v; }
+          const want = Math.max(180, Math.min(460, (hi - lo) * 1.2 + 110));
+          U.delay += (want - U.delay) * 0.08;
+        }
+        if (!U.simT) U.simT = st - U.delay;
         U.buf.push({ t: st, s: m });
         if (U.buf.length > 45) U.buf.shift();
         if (m.over) { U.over = true; U.winner = m.w; }
@@ -2915,6 +2930,11 @@ const NET = (function () {
   function drawPlay(now) {
     const s = pickSnap();
     if (s) applySnap(s);
+    if (s) {
+      const dx = Math.abs(P.x - _lx);
+      if (_lx && dx < 80) _mj = Math.max(_mj, dx);
+      _lx = P.x; _mj *= 0.997;
+    }
 
     bg();
     oc.fillStyle = PAL[0]; oc.fillRect(0, 0, 432, 432);
@@ -2946,6 +2966,11 @@ const NET = (function () {
 
     // 我方标识
     drawText610(oc, U.side === 1 ? 'P1' : 'P2', 448, 400, 2, U.side === 1 ? 2 : 8);
+    if (HUD) {
+      drawText(oc, 'X' + Math.round(P.x) + ' Y' + Math.round(P.y), 8, 394, 1, 10, 'left');
+      drawText(oc, 'D' + Math.round(U.delay) + ' E' + Math.round((U.newestT - U.delay) - U.simT) + ' N' + U.buf.length, 8, 404, 1, 11, 'left');
+      drawText(oc, 'J' + _mj.toFixed(2) + ' T' + Math.round(U.simT % 10000), 8, 414, 1, 8, 'left');
+    }
     // 我方标注
     if (U.oppOff) {
       drawText610(oc, 'RIVAL', 448, 424, 1, 8);
@@ -3020,16 +3045,18 @@ const NET = (function () {
 
   function update(dt) {
     U.t += dt;
-    // 渲染时间单调推进：落后最新帧就加速，超前就减速，永不回退
-    if (U.simT) {
-      let rate = 1;
-      if (U.newestT) {
-        const err = (U.newestT - NET_DELAY) - U.simT;
-        if (err > 300) U.simT = U.newestT - NET_DELAY;          // 严重落后，一次性对齐
-        else if (err < -220) U.simT = U.newestT - NET_DELAY;    // 拉太远（掉帧），重新对齐
-        else rate = 1 + Math.max(-0.12, Math.min(0.25, err / 500));
+    // 渲染时钟只前进：落后加速追、超前减速等帧，永不回退（最多短暂停顿）
+    if (U.simT && U.newestT) {
+      const target = U.newestT - U.delay;
+      const err = target - U.simT;
+      if (err > 1200) {
+        U.simT = target;
+      } else {
+        const rate = 1 + Math.max(-0.35, Math.min(0.35, err / 900));
+        U.simT += dt * 1000 * rate;
       }
-      U.simT += dt * 1000 * rate;
+    } else if (U.simT) {
+      U.simT += dt * 1000;
     }
     // 键盘持续状态 -> 输入发送
     sendInput();
