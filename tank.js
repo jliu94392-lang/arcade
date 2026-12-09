@@ -1035,12 +1035,15 @@ function updateEnemy(e, dt){
   if (e.turnCd > 0) e.turnCd -= dt;
   if (e.holdDir > 0) e.holdDir -= dt;          // 刚开过火: 朝向锁, 见 fire()
   if (e.turnLock > 0) e.turnLock -= dt;        // 刚转过向: 一段时间内不再转
+  if (e.revCd > 0) e.revCd -= dt;              // 掉头冷却: 防止两格之间来回撞
   e.fireT -= dt;
   e.aiT -= dt;
   const pd = e.dir;                            // 本帧开始时的朝向, 用于判断这一帧有没有转
-  // 转向有两个闸: holdDir(开火后 0.3s) 和 turnLock(转过向后 0.7s).
-  // 否则"临时改朝向来打砖"会在一两帧内改回去, 肉眼看就是车头没动、子弹从侧面飞出去
-  const canTurn = e.holdDir <= 0 && e.turnLock <= 0;
+  // 转向的三个闸: 开火后 0.3s(holdDir) / 转过向后 0.7s(turnLock) / 自己的子弹还贴在身边.
+// 第三条是关键: 子弹飞出去 40px 后车身才允许转, 否则"车头已经朝上、子弹还在旁边横着飞",
+  // 肉眼就是"没转身却从侧面开火". 用函数而不是常量: 同一帧里前一个分支开完火, 后面的分支必须立刻看到锁.
+  const canTurn = () => e.holdDir <= 0 && e.turnLock <= 0 &&
+    !B.some(b => b.who === e && Math.hypot(b.x - e.x, b.y - e.y) < 130)
   if (e.turnPause > 0){ e.turnPause -= dt; return; }   // 刚转完身: 定住 0.13s, 让转向被看清
 
   // ---- 徘徊检测: 每 1.4 秒结算一次净位移 ----
@@ -1094,16 +1097,27 @@ function updateEnemy(e, dt){
     return Math.abs(co - Math.round(co / CELL) * CELL) <= 4.5;
   };
 
+  // ---- 瞄准到点才开火 ----
+  // 打砖开路不再"改个朝向立刻扣扳机", 那样车身根本来不及转向, 看起来就是侧面漏子弹.
+  // 现在: 先把朝向定住并亮出来(aimT 0.2s), 时间到、砖还在, 才真的打.
+  if (e.aimT > 0){
+    e.aimT -= dt;
+    if (e.aimT <= 0 && e.aimPend){
+      e.aimPend = false;
+      if (brickAhead(e.dir) && e.fireT <= 0) fire(e, false);
+    }
+  }
+
   // ---- 徘徊: 朝能打穿的砖墙开火, 自己开一条路出去 ----
   // 只在"四面都没路"时才需要, 这里不判断有没有路, 因为 loiter 本身就说明已经在原地磨了
-  if (e.loiter && e.fireT <= 0 && canTurn){
+  if (e.loiter && e.fireT <= 0 && canTurn() && e.aimT <= 0){
     const dirs = [0, 1, 2, 3].filter(nd => brickAhead(nd));
     if (dirs.length){
-      const oldDir = e.dir;
       e.dir = dirs[(Math.random() * dirs.length) | 0];
-      // fire 可能因为"场上还有自己那颗子弹"直接 return. 没真打出去就把朝向还回去,
-      // 否则每帧改一次朝向 = 换向次数爆炸 = 肉眼看到的抽搐
-      if (!fire(e, false)) e.dir = oldDir;
+      e.aimT = 0.2;                 // 先亮朝向, 0.2s 后再开火
+      e.aimPend = true;
+      e.turnPause = 0.13;
+      e.turnLock = 0.7;
     }
   }
 
@@ -1122,14 +1136,19 @@ function updateEnemy(e, dt){
   // 原来 blocked 每帧都直接 randDir(), 随机又可能选中刚撞死的那面, 于是原地左右抽搐
   if (blocked){
     e.blockT = (e.blockT || 0) + dt;
-    if (e.stuckT <= 0 && (canTurn || e.blockT > 0.6)){
+    if (e.stuckT <= 0 && (canTurn() || (e.blockT > 0.3 && e.holdDir <= 0))){
       e.stuckT = 0.4;
-      const cand = [0, 1, 2, 3].filter(nd => nd !== e.dir && canGo(nd) && turnAligned(nd));
-      if (cand.length){
-        e.dir = cand[(Math.random() * cand.length) | 0];
+      // 撞墙换向的候选: 先挑"已经对齐"的方向(不会侧移),
+      // 挑不到就退一步接受未对齐的方向 —— 侧移几像素总好过在两格之间反复怼墙.
+      const all = [0, 1, 2, 3].filter(nd => nd !== e.dir && canGo(nd));
+      const cand = all.filter(turnAligned);
+      const pool = cand.length ? cand : all;
+      if (pool.length){
+        e.dir = pool[(Math.random() * pool.length) | 0];
         go(e.dir);
-      } else {
-        e.dir = (e.dir + 2) % 4;    // 没有对齐的岔路 / 四面全堵: 掉头(同轴, 不用对齐), 别再抖
+      } else if (e.revCd <= 0){
+        e.dir = (e.dir + 2) % 4;    // 四面全堵: 掉头, 但 1.2s 内只许掉头一次, 否则就是两格来回撞
+        e.revCd = 1.2;
         e.stuckT = 0.5;
       }
       e.aiT = Math.max(e.aiT, 0.45);
@@ -1137,12 +1156,15 @@ function updateEnemy(e, dt){
     }
     // 一直撞墙超过 1 秒 = 被关在死口袋里 (地图里两格宽的死胡同, 四面都是砖/钢/水).
     // 原作敌方 AI 就是靠"打砖开路"脱困的, 这里补上: 朝能打穿的那面砖墙开火, 打通再走出去
-    if (e.blockT > 1.0 && canTurn){
+    if (e.blockT > 1.0 && canTurn() && e.aimT <= 0){
       e.blockT = 0;
       const dirs = [0, 1, 2, 3].filter(nd => brickAhead(nd));
       if (dirs.length && e.fireT <= 0){
         e.dir = dirs[(Math.random() * dirs.length) | 0];
-        fire(e, false);
+        e.aimT = 0.2;               // 同上: 先转过去站 0.2s 再打
+        e.aimPend = true;
+        e.turnPause = 0.13;
+        e.turnLock = 0.7;
       }
     }
     if (e.fireT <= 0 && Math.random() < dt * 0.5) fire(e, false);
@@ -1154,7 +1176,7 @@ function updateEnemy(e, dt){
   // ---- 空闲时随机换向 (换向目标也必须可走) ----
   if (e.aiT <= 0){
     const nd = Math.random() < 0.6 ? e.dir : randDir();
-    if (nd !== e.dir && canTurn && e.turnCd <= 0 && canGo(nd) && turnAligned(nd)){
+    if (nd !== e.dir && canTurn() && e.turnCd <= 0 && canGo(nd) && turnAligned(nd)){
       e.dir = nd;
       go(nd);
       e.wantBase = Math.random() < 0.35;
@@ -1174,7 +1196,7 @@ function updateEnemy(e, dt){
     let nd;
     if (Math.abs(dx) > Math.abs(dy)) nd = dx > 0 ? 1 : 3;
     else nd = dy > 0 ? 2 : 0;
-    if (e.turnCd <= 0 && nd !== e.dir && turnAligned(nd) && canTurn){
+    if (e.turnCd <= 0 && nd !== e.dir && turnAligned(nd) && canTurn()){
       if (canGo(nd)){
         e.dir = nd;
         go(nd);

@@ -694,6 +694,36 @@ const PKR = (() => {
     oc.lineTo(x, y + r); oc.closePath();
   }
 
+  /* ---- 美化用的纯视觉素材 (不参与规则) ---- */
+  let _felt = null;
+  function feltPat(){
+    if (_felt) return _felt;
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const g = c.getContext('2d');
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++){
+      const v = (x * 7 + y * 13 + ((x * y) % 5) * 3) % 11;
+      if (v === 0){ g.fillStyle = 'rgba(200,230,255,.030)'; g.fillRect(x, y, 1, 1); }
+      else if (v === 1){ g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(x, y, 1, 1); }
+    }
+    _felt = oc.createPattern(c, 'repeat');
+    return _felt;
+  }
+  function drawChipStack(x, y, n){
+    const cs = [MAG, CYAN, YEL];
+    const cnt = Math.max(1, n || 3);
+    for (let i = cnt - 1; i >= 0; i--){
+      const yy = y - i * 3;
+      oc.fillStyle = 'rgba(0,0,0,.40)'; oc.fillRect(x + 1, yy + 2, 9, 3);
+      oc.fillStyle = cs[i % cs.length]; oc.fillRect(x, yy, 9, 3);
+      oc.fillStyle = 'rgba(255,255,255,.45)'; oc.fillRect(x, yy, 9, 1);
+    }
+  }
+  function textW(str, sc){
+    let w = 0;
+    for (const ch of String(str)) w += /[\u3400-\u4dbf\u4e00-\u9fff]/.test(ch) ? Math.max(12, 7 * sc) : 6 * sc;
+    return w;
+  }
+
   function drawCard(x, y, face, card, big){
     const w = big ? 30 : 24, h = big ? 42 : 34;
     if (face){
@@ -766,14 +796,36 @@ const PKR = (() => {
     const names = isNet ? null : NAMES_AI;
 
     oc.fillStyle = FELT; oc.fillRect(0, 0, OX, OY);
-    // 桌面
-    oc.fillStyle = FELT2; rrect(100, 66, 330, 224, 14); oc.fill();
-    oc.strokeStyle = EDGE; oc.lineWidth = 2; rrect(100, 66, 330, 224, 14); oc.stroke();
-    oc.strokeStyle = 'rgba(34,224,255,.25)'; oc.lineWidth = 1; rrect(106, 72, 318, 212, 10); oc.stroke();
+    oc.fillStyle = feltPat(); oc.fillRect(0, 0, OX, OY);
 
-    // 顶栏
-    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 8, 6, 1, 2, 'left');
-    drawText(oc, STREETS[Math.min(street, 3)], 0, 6, 1, isNet ? 15 : 4, 'center');
+    /* 桌面: 钢板外沿 + 绿绒台面 + 阶梯聚光(色块分层, 不用渐变) + 四角铆钉 */
+    oc.fillStyle = '#0a1a1b'; rrect(92, 58, 346, 240, 22); oc.fill();
+    oc.save(); rrect(96, 62, 338, 232, 18); oc.clip();
+    oc.fillStyle = '#0b221f'; oc.fillRect(96, 62, 338, 232);
+    /* 四圈同心色阶: 越靠中心越亮, 边界是硬边, 保持像素观感 */
+    oc.fillStyle = '#0d2925'; rrect(104, 70, 322, 216, 16); oc.fill();
+    oc.fillStyle = '#0f302a'; rrect(122, 88, 286, 180, 14); oc.fill();
+    oc.fillStyle = '#113930'; rrect(150, 112, 230, 132, 12); oc.fill();
+    oc.fillStyle = feltPat(); oc.fillRect(96, 62, 338, 232);
+    // 角落压暗: 四边各来一条 2px 暗带, 替掉平滑暗角
+    oc.fillStyle = 'rgba(0,0,0,.30)'; oc.fillRect(96, 62, 338, 3); oc.fillRect(96, 291, 338, 3);
+    oc.fillStyle = 'rgba(0,0,0,.20)'; oc.fillRect(96, 62, 3, 232); oc.fillRect(431, 62, 3, 232);
+    // 台面烫印 (不走 i18n, 保持英文标牌味)
+    oc.globalAlpha = .05;
+    drawTextBig(oc, "TEXAS HOLD'EM", 148, 240, 3, '#9fe6c8');
+    oc.globalAlpha = 1;
+    oc.restore();
+    oc.strokeStyle = '#153c46'; oc.lineWidth = 4; rrect(96, 62, 338, 232, 18); oc.stroke();
+    oc.strokeStyle = 'rgba(34,224,255,.26)'; oc.lineWidth = 1; rrect(100.5, 66.5, 329, 223, 15); oc.stroke();
+    oc.fillStyle = 'rgba(34,224,255,.40)';
+    for (const [rx, ry] of [[104, 70], [424, 70], [104, 282], [424, 282]]) oc.fillRect(rx, ry, 3, 3);
+
+    // 顶栏: 一条压暗的信息带, 与台面分层
+    oc.fillStyle = 'rgba(4,10,16,.72)'; oc.fillRect(0, 0, OX, 24);
+    oc.fillStyle = 'rgba(34,224,255,.16)'; oc.fillRect(0, 24, OX, 1);
+    drawChipStack(8, 12, 2);
+    drawText(oc, 'BLD ' + SB_A + '/' + BB_A, 22, 8, 1, 2, 'left');
+    drawText(oc, STREETS[Math.min(street, 3)], 0, 8, 1, isNet ? 15 : 4, 'center');
     if (isNet) drawText(oc, 'ROOM ' + U.code, 440, 6, 1, 15, 'left');
     // 按钮位
     const bp = POS[viewOf(isNet ? U.button : (H ? H.button : 0))] || POS[0];
@@ -782,17 +834,24 @@ const PKR = (() => {
     oc.fillRect(bp[0] + 82, bTop ? bp[1] + 40 : bp[1] + 6, 14, 8);
     drawText(oc, 'D', bp[0] + 85, bTop ? bp[1] + 40 : bp[1] + 6, 1, 0, 'left');
 
-    // 公共牌
+    // 公共牌: 空位画虚线坑位, 已发牌带投影
     for (let i = 0; i < 5; i++){
       const x = 180 + i * 34, y = 138;
-      if (i < board.length) drawCard(x, y, true, board[i], true);
-      else {
-        oc.fillStyle = '#0e1826'; oc.fillRect(x, y, 30, 42);
-        oc.strokeStyle = EDGE; oc.lineWidth = 1; oc.strokeRect(x + 0.5, y + 0.5, 29, 41);
+      if (i < board.length){
+        oc.fillStyle = 'rgba(0,0,0,.45)'; oc.fillRect(x + 2, y + 3, 30, 42);
+        drawCard(x, y, true, board[i], true);
+      } else {
+        oc.fillStyle = 'rgba(3,10,14,.75)'; oc.fillRect(x, y, 30, 42);
+        oc.fillStyle = 'rgba(34,224,255,.05)'; oc.fillRect(x + 1, y + 1, 28, 40);
+        oc.strokeStyle = '#16394a'; oc.lineWidth = 1; oc.strokeRect(x + 0.5, y + 0.5, 29, 41);
+        oc.fillStyle = 'rgba(34,224,255,.22)'; oc.fillRect(x + 14, y + 19, 2, 6); oc.fillRect(x + 12, y + 21, 6, 2);
       }
     }
-    drawText(oc, 'POOL ' + pot, 0, 200, 2, 10, 'center');
-    drawText(oc, 'MAX BET ' + maxBet, 0, 218, 1, maxBet > 0 ? 3 : 1, 'center');
+    // 底池: 底衬 + 筹码堆 + 放大数字
+    oc.fillStyle = 'rgba(2,10,14,.55)'; rrect(196, 190, 138, 26, 7); oc.fill();
+    oc.strokeStyle = 'rgba(248,216,72,.22)'; oc.lineWidth = 1; rrect(196.5, 190.5, 137, 25, 7); oc.stroke();
+    drawText(oc, 'POOL ' + pot, 0, 195, 2, 10, 'center');
+    drawText(oc, 'MAX BET ' + maxBet, 0, 220, 1, maxBet > 0 ? 3 : 1, 'center');
 
     // 座位
     for (let i = 0; i < n; i++){
@@ -802,17 +861,26 @@ const PKR = (() => {
       const off = isNet && U.off[i];
       const folded = !isNet && H ? H.players[i].folded : false;
       const allin = !isNet && H ? H.players[i].allin && H.players[i].bet > 0 : (isNet && bets[i] >= chips[i] && chips[i] === 0);
-      oc.fillStyle = 'rgba(6,12,20,.86)'; rrect(x, y, 108, 52, 5); oc.fill();
-      oc.strokeStyle = i === toAct ? CYAN : (isMe ? '#1e4f6b' : EDGE); oc.lineWidth = i === toAct ? 2 : 1;
-      rrect(x + 0.5, y + 0.5, 107, 51, 5); oc.stroke();
+      // 席位: 深色玻璃板 + 左侧身份色条 + 当前行动者呼吸描边
+      oc.fillStyle = 'rgba(3,9,14,.55)'; rrect(x + 2, y + 3, 108, 52, 6); oc.fill();
+      oc.fillStyle = 'rgba(6,14,20,.92)'; rrect(x, y, 108, 52, 6); oc.fill();
+      oc.fillStyle = isMe ? '#1a90b8' : (i === toAct ? '#c8a020' : '#1d3a4e');
+      oc.fillRect(x, y + 3, 3, 46);
+      if (i === toAct && !over){
+        oc.strokeStyle = 'rgba(34,224,255,.14)'; oc.lineWidth = 4; rrect(x - 1.5, y - 1.5, 111, 55, 7); oc.stroke();
+        oc.strokeStyle = CYAN; oc.lineWidth = 1; rrect(x + 0.5, y + 0.5, 107, 51, 6); oc.stroke();
+      } else {
+        oc.strokeStyle = isMe ? '#1e5f7a' : EDGE; oc.lineWidth = 1;
+        rrect(x + 0.5, y + 0.5, 107, 51, 6); oc.stroke();
+      }
       const nm = isNet ? ('P' + (i + 1) + (i === U.seat ? '(YOU)' : '')) : NAMES_AI[i];
-      drawText(oc, nm.slice(0, 16), x + 6, y + 6, 1, isMe ? 15 : 2, 'left');
-      drawText(oc, String(chips[i] || 0), x + 6, y + 22, 2, chips[i] < SB_A ? 8 : 10, 'left');
-      if (bets[i] > 0) drawText(oc, 'BET ' + bets[i], x + 6, y + 40, 1, 10, 'left');
-      else if (folded) drawText(oc, 'FOLDED', x + 6, y + 40, 1, 8, 'left');
-      else if (allin) drawText(oc, 'ALL IN', x + 6, y + 40, 1, 8, 'left');
-      else if (off) drawText(oc, 'OFFLINE', x + 6, y + 40, 1, 8, 'left');
-      else if (isNet && U.auto[i]) drawText(oc, 'AUTO', x + 6, y + 40, 1, 10, 'left');
+      drawText(oc, nm.slice(0, 16), x + 9, y + 7, 1, isMe ? 15 : 2, 'left');
+      drawText(oc, String(chips[i] || 0), x + 9, y + 23, 2, chips[i] < SB_A ? 8 : 10, 'left');
+      if (bets[i] > 0) drawText(oc, 'BET ' + bets[i], x + 9, y + 41, 1, 10, 'left');
+      else if (folded) drawText(oc, 'FOLDED', x + 9, y + 41, 1, 8, 'left');
+      else if (allin) drawText(oc, 'ALL IN', x + 9, y + 41, 1, 8, 'left');
+      else if (off) drawText(oc, 'OFFLINE', x + 9, y + 41, 1, 8, 'left');
+      else if (isNet && U.auto[i]) drawText(oc, 'AUTO', x + 9, y + 41, 1, 10, 'left');
       // 对手牌背 (自己的底牌在下方 HUD, 座位上不重复显示)
       if (isNet ? i !== U.seat : i !== 0){
         const cx2 = x + 78, cy2 = y + 8;
@@ -883,17 +951,23 @@ const PKR = (() => {
 
     const need = isNet ? uMaxBet() - (U.bet[U.seat] || 0) : humanNeed();
     const btns = ['FOLD', need > 0 ? 'CALL ' + Math.min(need, isNet ? U.chips[U.seat] : S.H.players[0].chips) : 'CHECK', 'RAISE', 'ALL IN'];
-    const bx = 93, bw = 80, gap = 8, by = 406, bh = 26;
+    const bx = 91, bw = 82, gap = 7, by = 404, bh = 28;
     for (let i = 0; i < 4; i++){
       const x = bx + i * (bw + gap);
       const on = S.optIdx === i;
-      oc.fillStyle = on ? '#0e2438' : '#0a1220'; oc.fillRect(x, by, bw, bh);
-      oc.fillStyle = on ? CYAN : EDGE; oc.fillRect(x, by, bw, 1); oc.fillRect(x, by + bh - 1, bw, 1);
-      oc.fillStyle = on ? CYAN : EDGE; oc.fillRect(x, by, 1, bh); oc.fillRect(x + bw - 1, by, 1, bh);
+      oc.fillStyle = 'rgba(0,0,0,.55)'; oc.fillRect(x + 1, by + 2, bw, bh);          // 投影
+      oc.fillStyle = on ? '#0f4a60' : '#0a1a24'; oc.fillRect(x, by, bw, bh);          // 面板
+      /* 立体渐变用两条硬边色带模拟, 不做平滑过渡 */
+      oc.fillStyle = on ? '#1d7592' : '#12303f'; oc.fillRect(x, by + 1, bw, 3);
+      oc.fillStyle = on ? '#0b3040' : '#071320'; oc.fillRect(x, by + bh - 4, bw, 3);
+      oc.fillStyle = on ? 'rgba(190,245,255,.75)' : 'rgba(90,130,160,.28)'; oc.fillRect(x, by, bw, 1);
+      oc.fillStyle = 'rgba(0,0,0,.65)'; oc.fillRect(x, by + bh - 1, bw, 1);
+      oc.strokeStyle = on ? CYAN : '#1b4256'; oc.lineWidth = 1;
+      oc.strokeRect(x + 0.5, by + 0.5, bw - 1, bh - 1);
       const label = i === 0 ? btns[0] : i === 1 ? btns[1] : i === 2 ? 'RAISE' : 'ALL IN';
-      const sc = label.length > 8 ? 1 : 1;
-      const tw = label.length * 6 * sc;
-      drawText(oc, label, Math.round(x + (bw - tw) / 2), by + 9, sc, on ? 15 : 3, 'left');
+      const shown = window.I18N ? (I18N.T(label) || label) : label;
+      const tw = textW(shown, 1);
+      drawText(oc, label, Math.round(x + (bw - tw) / 2), by + 10, 1, on ? 15 : 3, 'left');
     }
   }
 
