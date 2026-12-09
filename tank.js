@@ -2622,7 +2622,7 @@ const NET = (function () {
     delay: 110,        // 自适应插值缓冲(ms)
     lat: [],           // 到达抖动采样
     gap: [],           // 到达间隔采样
-    pred: { on: false, x: 0, y: 0, dir: 0, ex: 0, ey: 0, frozen: false },
+    pred: { on: false, x: 0, y: 0, dir: 0, ex: 0, ey: 0, bx: 0, by: 0, boost: false, frozen: false },
     lastAt: 0,
     oppOff: false,
     peerRem: false,
@@ -2877,15 +2877,21 @@ const NET = (function () {
     if (!me[4]) { o.on = false; return; }
     o.frozen = me[7] > 0;
     o.boost = me[6] > 0;
-    if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.ex = 0; o.ey = 0; return; }
+    if (!o.on) { o.on = true; o.x = me[0]; o.y = me[1]; o.dir = me[2]; o.ex = 0; o.ey = 0; o.bx = 0; o.by = 0; return; }
     const ex = me[0] - o.x, ey = me[1] - o.y;
-    if (Math.abs(ex) + Math.abs(ey) > 70) { o.x = me[0]; o.y = me[1]; o.ex = 0; o.ey = 0; }
-    else {
-      // 误差收敛到推演状态里(而不是每帧赋给渲染偏移), 否则 30Hz 的快照会让画面出现锯齿状抖动
-      o.x += ex * 0.25;
-      o.y += ey * 0.25;
-      o.ex = 0; o.ey = 0;
+    if (Math.abs(ex) + Math.abs(ey) > 70) {
+      // 真跑偏了(重生/被冻/被顶住) → 硬对齐
+      o.x = me[0]; o.y = me[1]; o.ex = 0; o.ey = 0; o.bx = 0; o.by = 0;
+      return;
     }
+    // 网络延迟会让"本地预测"永远领先服务器一个 单程延迟 的距离, 这是正常的, 不能把它当成误差去拉回,
+    // 否则每来一个快照就被拽回几像素, 表现为原地抽搐。用一条慢速基线吃掉这个恒定领先量。
+    o.bx += (ex - o.bx) * 0.02;
+    o.by += (ey - o.by) * 0.02;
+    const cx = ex - o.bx, cy = ey - o.by;
+    o.x += cx * 0.3;
+    o.y += cy * 0.3;
+    o.ex = 0; o.ey = 0;
   }
 
   function predStep(dt) {
@@ -2914,6 +2920,15 @@ const NET = (function () {
     if (!buf.length) return null;
     if (buf.length === 1) return buf[0].s;
     const target = U.simT;
+    const li = buf.length - 1;
+    if (target >= buf[li].t && buf.length >= 2) {
+      // 追上最新帧后不要卡住等下一帧(会一顿一顿), 用最后两帧的速度线性外推, 最多 2 帧(约 66ms)
+      const a0 = buf[li - 1], b0 = buf[li];
+      const sp0 = Math.max(1, b0.t - a0.t);
+      let k0 = (target - b0.t) / sp0;
+      if (k0 > 2) k0 = 2;
+      return lerpSnap(a0.s, b0.s, 1 + k0);
+    }
     let i = 0;
     while (i < buf.length - 2 && buf[i + 1].t <= target) i++;
     const a = buf[i], b = buf[i + 1];
