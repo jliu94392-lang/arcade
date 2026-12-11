@@ -147,22 +147,23 @@ function cjkBitmap(ch, size){
   const key = ch + '|' + size;
   let b = _cjkCache.get(key);
   if (b) return b;
+  const PAD = 3;                              // 顶边距: 亡/点 一类的起笔点原在 y<0 会被画布上沿切掉
   const S = size + 2;
   const c = document.createElement('canvas');
-  c.width = S; c.height = S;
+  c.width = S; c.height = S + PAD;
   const g = c.getContext('2d');
   g.font = size + 'px ' + CJK_FAMILY;
   g.textBaseline = 'top';
   g.textAlign = 'center';
   g.fillStyle = '#fff';
-  g.fillText(ch, S / 2, 0);
-  const d = g.getImageData(0, 0, S, S).data;
+  g.fillText(ch, c.width / 2, PAD);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
   const rows = [];
-  for (let y = 0; y < S; y++){
+  for (let y = 0; y < c.height; y++){
     const line = [];
     let any = false;
-    for (let x = 0; x < S; x++){
-      const on = d[(y * S + x) * 4 + 3] > 96;
+    for (let x = 0; x < c.width; x++){
+      const on = d[(y * c.width + x) * 4 + 3] > 96;
       line.push(on);
       if (on) any = true;
     }
