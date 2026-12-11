@@ -244,7 +244,7 @@ function drawTextCJK(ctx, str, x, y, sc, col, align){
 // 选单面板占位: 隧道画到这里会被遮住, 面板才像浮在腔体前面
 const MENU_PANEL = { x: 68, y: 120, w: OX - 136, h: 210 };
 /* 滚筒选单: 行位图 46 高、相邻行 56 间距; 筒心落在面板正中, 半径 104 之外的行算滚到筒背面 */
-const ROW_H = 46, ROW_W = MENU_PANEL.w - 2, PITCH = 64, DRUM_CY = 225, DRUM_R = 170, FACET = 3;
+const ROW_H = 46, ROW_W = MENU_PANEL.w - 2, PITCH = 64, DRUM_CY = 225, DRUM_R = 170, FACET = 3, ROUND = true;
 let menuClock = 0, menuRowCache = { lang: null, hot: null, cold: null };
 
 /* 每个条目预渲染成两张小图(选中态/常态), 逐帧只做最近邻 drawImage,
@@ -466,17 +466,23 @@ function drawArcadeMenu(){
     const dtt = Math.min(0.05, Math.max(0, ARCADE.t - menuClock));
     menuClock = ARCADE.t;
     if (Math.abs(ARCADE.menuTo - ARCADE.menuY) > 2.5) ARCADE.menuY = ARCADE.menuTo - Math.sign(ARCADE.menuTo - ARCADE.menuY) * 2.5;
-    // 匀速拨格 + 到点硬停: 像多棱柱贴着地面翻过去, 没有圆弧那种软滑收尾
-    const dv0 = ARCADE.menuTo - ARCADE.menuY, stepRow = 11 * dtt;
-    if (Math.abs(dv0) <= stepRow) ARCADE.menuY = ARCADE.menuTo;
-    else ARCADE.menuY += Math.sign(dv0) * stepRow;
+    if (ROUND){
+      // 圆润: 起步快、接近目标收得慢, 像筒子被卡榫吸住
+      ARCADE.menuY += (ARCADE.menuTo - ARCADE.menuY) * Math.min(1, dtt * 13);
+      if (Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.0015) ARCADE.menuY = ARCADE.menuTo;
+    } else {
+      // 棱角: 匀速拨格 + 到点硬停, 像多棱柱贴着地面翻过去
+      const dv0 = ARCADE.menuTo - ARCADE.menuY, stepRow = 11 * dtt;
+      if (Math.abs(dv0) <= stepRow) ARCADE.menuY = ARCADE.menuTo;
+      else ARCADE.menuY += Math.sign(dv0) * stepRow;
+    }
 
     const bx = pX + 7, bw2 = pW - 14, by2 = pY + 3, bh2 = pH - 6;      // 筒腔范围
     const settled = Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.01;
-    // 棱面截面: 竖直方向不是圆弧, 是几条平面拼成的多边形;
-    // 同一棱面上缩放比例恒定(平面), 棱与棱交界处才跳一档 = 滚起来有棱角
+    // 截面: ROUND=true 走圆弧(连续压扁), false 走棱面(一格一个固定比例, 跨棱才跳档)
     const hexScale = (d) => {
       const r = Math.min(1, Math.abs(d) / DRUM_R);
+      if (ROUND) return Math.cos(r * Math.PI / 2);
       const k = Math.min(FACET - 1, Math.floor(r * FACET));
       return Math.cos(k / FACET * Math.PI / 2);
     };
