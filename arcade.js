@@ -250,7 +250,8 @@ let menuClock = 0, menuRowCache = { lang: null, hot: null, cold: null };
 /* 每个条目预渲染成两张小图(选中态/常态), 逐帧只做最近邻 drawImage,
    避免每帧按竖向比例缩放重绘文字导致像素糊掉 */
 function buildMenuRows(){
-  if (menuRowCache.lang === ARCADE.lang && menuRowCache.hot && menuRowCache.hot.length) return menuRowCache;
+  const idsKey = ARCADE.list.map(function(g){ return g.id; }).join(',');
+  if (menuRowCache.lang === ARCADE.lang && menuRowCache.ids === idsKey && menuRowCache.hot && menuRowCache.hot.length) return menuRowCache;
   const hot = [], cold = [];
   for (let i = 0; i < ARCADE.list.length; i++){
     const g = ARCADE.list[i];
@@ -272,7 +273,7 @@ function buildMenuRows(){
       (on ? hot : cold).push(c2);
     }
   }
-  menuRowCache = { lang: ARCADE.lang, hot, cold };
+  menuRowCache = { lang: ARCADE.lang, ids: idsKey, hot, cold };
   return menuRowCache;
 }
 // 主菜单语言切换: 右上角两格胶囊
@@ -514,6 +515,7 @@ function drawArcadeMenu(){
     oc.imageSmoothingEnabled = false;              // 缩放只做最近邻, 保住像素的硬边
     const from = Math.ceil(ARCADE.menuY - DRUM_R / PITCH), to = Math.floor(ARCADE.menuY + DRUM_R / PITCH);
     for (let n = from; n <= to; n++){
+      if (N < 3 && n !== ARCADE.selRow) continue;   // 游戏不足三个时别把同一行重复铺满
       const i = ((n % N) + N) % N;
       const dy = (n - ARCADE.menuY) * PITCH;
       const sy = hexScale(dy);                     // 棱面上比例恒定, 跨棱才跳一档
@@ -562,24 +564,21 @@ function drawArcadeMenu(){
     oc.fillStyle = 'rgba(0,0,0,.55)';       oc.fillRect(bx, by2 + bh2 - 3, bw2, 2);
     oc.fillStyle = 'rgba(120,152,196,.20)'; oc.fillRect(bx, by2 + bh2 - 1, bw2, 1);
 
-    // 6) 选中窗: 四条边完整闭合(荧光色), 上下各留一条内暗缝, 再叠四角角标 + 左侧读头
-    oc.fillStyle = 'rgba(0,0,0,.45)';
-    oc.fillRect(bx, winY + 1, bw2, 1);
-    oc.fillRect(bx, winY + winH - 2, bw2, 1);
-    oc.fillStyle = settled ? 'rgba(92,224,255,.42)' : 'rgba(150,184,228,.28)';
-    oc.fillRect(bx, winY, bw2, 1);                          // 上边
-    oc.fillRect(bx, winY + winH - 1, bw2, 1);               // 下边
-    oc.fillRect(bx, winY + 1, 1, winH - 2);                 // 左边
-    oc.fillRect(bx + bw2 - 1, winY + 1, 1, winH - 2);       // 右边
-    // 四角小角标: 选中窗的"卡位"
-    oc.fillStyle = settled ? 'rgba(92,224,255,.85)' : 'rgba(92,224,255,.35)';
-    oc.fillRect(bx + 5, winY, 7, 1);            oc.fillRect(bx + 5, winY, 1, 5);
-    oc.fillRect(bx + bw2 - 12, winY, 7, 1);     oc.fillRect(bx + bw2 - 6, winY, 1, 5);
-    oc.fillRect(bx + 5, winY + winH - 1, 7, 1); oc.fillRect(bx + 5, winY + winH - 5, 1, 5);
-    oc.fillRect(bx + bw2 - 12, winY + winH - 1, 7, 1); oc.fillRect(bx + bw2 - 6, winY + winH - 5, 1, 5);
-    // 左侧指针条: 选中项的"读头"
-    oc.fillStyle = PAL[14]; oc.fillRect(bx, winY + 2, 3, winH - 4);
-    oc.fillStyle = 'rgba(92,224,255,.55)'; oc.fillRect(bx + 3, winY + 8, 1, winH - 16);
+    // 6) 选中窗: 2px 荧光框一体成形, 四角只是同一组边上加长的亮段, 保证严丝合缝
+    oc.fillStyle = settled ? 'rgba(92,224,255,.55)' : 'rgba(150,184,228,.30)';
+    oc.fillRect(bx, winY, bw2, 2);                        // 上边
+    oc.fillRect(bx, winY + winH - 2, bw2, 2);             // 下边
+    oc.fillRect(bx, winY + 2, 2, winH - 4);               // 左边
+    oc.fillRect(bx + bw2 - 2, winY + 2, 2, winH - 4);     // 右边
+    // 四角亮段: 用的是同一圈位置, 只是更亮更长
+    oc.fillStyle = settled ? 'rgba(190,246,255,.95)' : 'rgba(190,246,255,.40)';
+    oc.fillRect(bx, winY, 14, 2);                         oc.fillRect(bx, winY, 2, 14);
+    oc.fillRect(bx + bw2 - 14, winY, 14, 2);              oc.fillRect(bx + bw2 - 2, winY, 2, 14);
+    oc.fillRect(bx, winY + winH - 2, 14, 2);              oc.fillRect(bx, winY + winH - 14, 2, 14);
+    oc.fillRect(bx + bw2 - 14, winY + winH - 2, 14, 2);   oc.fillRect(bx + bw2 - 2, winY + winH - 14, 2, 14);
+    // 左侧指针条: 贴在框内侧当"读头"
+    oc.fillStyle = PAL[14]; oc.fillRect(bx + 2, winY + 4, 3, winH - 8);
+    oc.fillStyle = 'rgba(92,224,255,.55)'; oc.fillRect(bx + 5, winY + 9, 1, winH - 18);
     // 右上角位置读数 01/04
     const posStr = String(ARCADE.idx + 1).padStart(2, '0') + '/' + String(N).padStart(2, '0');
     drawText(oc, posStr, bx + bw2 - 40, winY + winH - 14, 1, settled ? 2 : 1, 'left');
@@ -790,14 +789,14 @@ const ARCADE = {
   list: [],          // 注册进来的游戏, 顺序即选单顺序
   cur: null,         // 当前运行的游戏
   idx: 0,            // 选单选中项
-  menuY: 0,          // 滚筒当前位置(以行为单位, 不取模, 可以一直往一个方向滚)
-  menuTo: 0,         // 滚筒目标位置
+  menuY: 1,          // 滚筒当前位置(以行为单位, 不取模, 可以一直往一个方向滚)
+  menuTo: 1,         // 滚筒目标位置(1 = 第一个游戏正好落在上缘格)
   selRow: 0,         // 选框落在第几行(不取模); 与 menuTo 的差 -1/0/+1 = 上缘/中/下缘
   t: 0,              // 选单动画时钟
   lang: 'zh',        // 主菜单语言: 'zh' | 'en'
   moveSel(d){
     const N = this.list.length;
-    if (!N) return;
+    if (N < 2) return;
     this.selRow += d;
     // 选框先在同屏的三个格子里走, 已经压到上缘/下缘还继续推, 滚筒才跟着滚一格
     const rel = this.selRow - this.menuTo;
