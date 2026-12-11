@@ -120,6 +120,10 @@
     'CALL': '跟注',
     'RAISE': '加注',
     'ALL IN': '全下',
+    'FOLDS': '弃牌',
+    'CHECKS': '过牌',
+    'CALLS': '跟注',
+    'RAISES': '加注',
     'FOLDED': '已弃牌',
     'OFFLINE': '掉线',
     'AUTO': '托管',
@@ -160,6 +164,8 @@
     'ACTION': '动作',
     'CARD': '卡牌',
     'PUZZLE': '益智',
+  'CHESS': '国际象棋',
+  'BOARD': '棋类',
     'PLAYERS': '玩家',
     '(YOU)': '(你)',
     'CONNECTING': '连接中',
@@ -232,14 +238,14 @@
   function hasCJK(s){ return /[\u3400-\u4dbf\u4e00-\u9fff]/.test(String(s)); }
 
   // 顶部灯箱 / 选单标题用的游戏名
-  const GAME_NAME = { tank: '坦克大战', snake: '贪吃蛇', poker: '德州扑克' };
+  const GAME_NAME = { tank: '坦克大战', snake: '贪吃蛇', poker: '德州扑克', chess: '国际象棋' };
   function gameTitle(id, fallback){
     if (currentLang() !== 'zh') return fallback || 'ARCADE';
     return GAME_NAME[id] || fallback || '街机';
   }
   function gameTag(id, fallback){
     if (currentLang() !== 'zh') return fallback;
-    return ({ tank: '动作', snake: '益智', poker: '卡牌' })[id] || fallback;
+    return ({ tank: '动作', snake: '益智', poker: '卡牌', chess: '棋类' })[id] || fallback;
   }
 
   window.I18N = { T, hasCJK, currentLang, gameTitle, gameTag, dict: ZH };

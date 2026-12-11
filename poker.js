@@ -377,7 +377,7 @@ const PKR = (() => {
       const P = H.players[i];
       if (P.chips < SB_A){
         P.chips = START_CHIPS;
-        flash(NAMES_AI[i] + ' BROKE - REBUY +1000');
+        say(NAMES_AI[i], 'BROKE - REBUY +1000');
       }
     }
   }
@@ -420,6 +420,11 @@ const PKR = (() => {
   }
 
   function flash(m){ S.msg = m; S.msgT = 2.2; }
+  /* 播报里的动作词要先本地化: "CPU 3" 会被 i18n 前缀表换成"电脑 3",
+     但 RAISES/CALLS 这些动作词不查表, 之前整行会变成中英混排 */
+  function say(who, title){
+    flash(who + ' ' + (window.I18N ? (I18N.T(title) || title) : title));
+  }
 
   function raiseTargets(){
     const H = S.H;
@@ -776,7 +781,7 @@ const PKR = (() => {
         S.aiT -= dt;
         if (S.aiT <= 0){
           const d = aiDecide(H, H.toAct, S.lv);
-          flash(NAMES_AI[H.toAct] + ' ' + (d.a === 'f' ? 'FOLDS' : d.a === 'c' ? (needOf(H, H.toAct) === 0 ? 'CHECKS' : 'CALLS') : 'RAISES'));
+          say(NAMES_AI[H.toAct], d.a === 'f' ? 'FOLDS' : d.a === 'c' ? (needOf(H, H.toAct) === 0 ? 'CHECKS' : 'CALLS') : 'RAISES');
           doAct(H.toAct, d.a, d.n);
         }
       }
@@ -975,9 +980,11 @@ const PKR = (() => {
     const isNet = U.st === 'play' || U.st === 'result';
     const n = isNet ? U.n : 4;
     const base = n >= 4 ? POS4 : n === 3 ? POS3 : POS2;
-    // 联机: 自己的座位永远排在屏幕下方 (视角随座位旋转)
+    /* 联机: 自己的座位永远排在屏幕下方 (视角随座位旋转).
+       base 已是"相对方位表", 不能再按 myS 轮转一次 —— 之前 POS 构建和 viewOf 各转一次,
+       两次抵消, 结果后加入的人会看到自己坐在左侧/上方 */
+    const POS = base;
     const myS = isNet ? (U.seat >= 0 ? U.seat : 0) : 0;
-    const POS = base.map((_, k) => base[(k + myS) % n]);
     const viewOf = i => (i - myS + n) % n;
     const H = S.H;
     const chips = isNet ? U.chips : S.chips;
@@ -1080,7 +1087,11 @@ const PKR = (() => {
       // 对手牌背 (自己的底牌在下方 HUD, 座位上不重复显示); 弃牌/掉线的人不再露牌背
       if (!folded && !off && (isNet ? i !== U.seat : i !== 0)){
         const cx2 = x + 75, cy2 = y + 9;
+        /* 24x34 的牌背贴到卡右沿会盖住圆角与边框, 看着像戳出卡片;
+           按卡面圆角裁一下, 牌背就规规矩矩待在框里 */
+        oc.save(); rrect(x + 2, y + 2, 104, 48, 5); oc.clip();
         for (let c2 = 0; c2 < 2; c2++) drawCard(cx2 + c2 * 8, cy2 + c2 * 3, false, 0, false);
+        oc.restore();
       }
       // 行动倒计时环
       if (i === toAct && !over){
@@ -1219,6 +1230,9 @@ const PKR = (() => {
     if (res.pots.length > 1){
       const side = res.pots.slice(0, -1);
       drawText(oc, 'SIDE POTS: ' + side.map(p => p.amt + ' -> P' + (p.winners[0] + 1)).join(' '), 0, py + ph - 18, 1, 2, 'center');
+    } else {
+      /* 单一底池: 补一行总额, 面板下半截不再空着 */
+      drawText(oc, 'POOL ' + res.pots.reduce((s, p) => s + p.amt, 0), 0, py + ph - 18, 1, 2, 'center');
     }
     if (isNet){
       if (U.dead){
@@ -1228,7 +1242,9 @@ const PKR = (() => {
         drawText(oc, (U.host === U.seat || (U.host < 0 && U.seat === 0)) ? 'ENTER = START NEXT HAND' : 'ENTER = WAIT FOR HOST', 0, 372, 2, 15, 'center');
         drawText(oc, 'ESC = LEAVE ROOM', 0, 394, 1, 2, 'center');
       }
-      if (U.err) drawText(oc, U.err, 0, 334, 2, 8, 'center');
+      /* 报错放在面板内: 原来画在 y=334, 正好压在下方座位卡上, 还和外层
+         的 360 再画一遍重影。断开提示已有单独一行, 这里不重复画 */
+      if (U.err && !U.dead) drawText(oc, U.err, 0, 300, 2, 8, 'center');
     } else {
       drawText(oc, 'ENTER = NEXT HAND   ESC = MENU', 0, 372, 2, 15, 'center');
       drawText(oc, 'AI: ' + LV_NAME[S.lv], 0, 394, 1, 2, 'center');
@@ -1252,8 +1268,8 @@ const PKR = (() => {
           if (on && Math.floor(S.t * 3) % 2 === 0) drawText(oc, '>', 150, y, 2, 15, 'left');
           drawText(oc, opts[i], 0, y, 2, on ? 10 : 3, 'center');
         }
-        drawText(oc, 'UP/DOWN + ENTER', 0, 352, 1, 2, 'center');
-        drawText(oc, 'ESC = BACK', 0, 366, 1, 1, 'center');
+        drawText(oc, 'UP/DOWN + ENTER', 0, 342, 1, 2, 'center');
+        drawText(oc, 'ESC = BACK', 0, 361, 1, 2, 'center');
         blit();
         return;
       }
@@ -1262,8 +1278,7 @@ const PKR = (() => {
           drawTable();
           if (U.st === 'play') drawActionBar();
           if (U.st === 'result') drawResult();
-          if (U.err) drawText(oc, U.err, 0, 360, 1, 8, 'center');
-        } else drawNetScreen();
+          } else drawNetScreen();
         blit();
         return;
       }

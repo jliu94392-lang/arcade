@@ -2401,7 +2401,7 @@ function drawText610(ctx, str, x, y, sc, col, outCol = 0){
           for (let c = 0; c < line.length; c++){
             if (!line[c]) continue;
             ctx.fillStyle = PAL[col];
-            ctx.fillRect(cx0 + c, y + r, 1, 1);
+            ctx.fillRect(cx0 + c, y + r - (b.pad || 0), 1, 1);
           }
         }
       }

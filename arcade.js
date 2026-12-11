@@ -138,6 +138,7 @@ function drawText(ctx, str, x, y, sc, col, align, outCol = 0){
 // 得到硬边像素字, 再按 sc 放大, 观感和旁边的英文字是同一套。
 const CJK_SIZE = 22;                      // 主菜单大字号
 const CJK_SMALL = 14;                     // 游戏内小字号
+const CJK_PAD = 3;                        // 位图顶部留白: 亡/点 一类起笔点在 em 框外, 不留白会被裁掉; 绘制时要减回去
 const BAR_CJK = 18;                       // 底部滚动条: 比英文块大一档, 靠字距平衡密度
 const BAR_CJK_Y = 400;                    // 18px 字: 400~418, 贴信息栏下沿
 const CJK_FAMILY = '"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Heiti SC","Noto Sans CJK SC",sans-serif';
@@ -147,7 +148,7 @@ function cjkBitmap(ch, size){
   const key = ch + '|' + size;
   let b = _cjkCache.get(key);
   if (b) return b;
-  const PAD = 3;                              // 顶边距: 亡/点 一类的起笔点原在 y<0 会被画布上沿切掉
+  const PAD = CJK_PAD;
   const S = size + 2;
   const c = document.createElement('canvas');
   c.width = S; c.height = S + PAD;
@@ -169,7 +170,7 @@ function cjkBitmap(ch, size){
     }
     rows.push(any ? line : null);
   }
-  b = { w: S, rows };
+  b = { w: S, rows, pad: PAD };
   _cjkCache.set(key, b);
   return b;
 }
@@ -183,7 +184,7 @@ function drawCJK(str, x, y, sc, col){
       const line = b.rows[r];
       if (!line) continue;
       for (let c = 0; c < line.length; c++)
-        if (line[c]) oc.fillRect(cur + c * sc, y + r * sc, sc, sc);
+        if (line[c]) oc.fillRect(cur + c * sc, y + (r - CJK_PAD) * sc, sc, sc);
     }
     cur += b.w * sc;
   }
@@ -215,7 +216,7 @@ function drawTextCJK(ctx, str, x, y, sc, col, align){
     }
   }
   let cur = align === 'center' ? Math.floor((OX - total) / 2) : x;
-  const dy = Math.round(y + (7 * sc - size) / 2);
+  const dy = Math.round(y + (7 * sc - size) / 2) - CJK_PAD;
   ctx.fillStyle = PAL[col];
   for (const it of items){
     if (it.b){
@@ -243,7 +244,7 @@ const MENU_PANEL = { x: 68, y: 120, w: OX - 136, h: 210 };
 // 主菜单语言切换: 右上角两格胶囊
 const LANG_BTN = { x: 384, y: 82, w: 78, h: 26 };
 const LANG_HALF = 39;
-const ZH_NAME = { tank: '坦克大战', snake: '贪吃蛇', poker: '德州扑克' };
+const ZH_NAME = { tank: '坦克大战', snake: '贪吃蛇', poker: '德州扑克', chess: '国际象棋' };
 // 屏幕内壁 + 方框隧道: 让菜单看起来嵌在一段朝里收的腔体里
 function drawMenuDepth(){
   const bands = [['#26334a', 3], ['#1a2331', 4], ['#101722', 5], ['#080c13', 8]];
@@ -415,12 +416,13 @@ function drawArcadeMenu(){
   oc.fillStyle = PAL[1]; oc.fillRect(pX + ch, 120, pW - ch * 2, 2);
   oc.fillStyle = PAL[1]; oc.fillRect(pX + ch, 326, pW - ch * 2, 2);
 
-  const y0 = 160, gap = 54;
+  /* 四款游戏后列表变长: 行距 54→45、起点上移, 否则第 4 项会和底部"上下+回车"提示压在一起 */
+  const y0 = 146, gap = 45;
   for (let i = 0; i < ARCADE.list.length; i++){
     const g = ARCADE.list[i], on = ARCADE.idx === i;
     const y = y0 + i * gap;
     if (on){
-      const bx = 68, bw = OX - 136, by = y - 6, bh = 50, pad = 8;
+      const bx = 68, bw = OX - 136, by = y - 4, bh = 46, pad = 8;
       // 毛玻璃: 取条下方(含外扩边)的画面 → 模糊 → 贴回 → 叠深色半透明
       mbc.clearRect(0, 0, bw + pad * 2, bh + pad * 2);
       mbc.drawImage(ocv, bx - pad, by - pad, bw + pad * 2, bh + pad * 2, 0, 0, bw + pad * 2, bh + pad * 2);
@@ -487,7 +489,7 @@ function drawArcadeMenu(){
           const line = b.rows[r];
           if (!line) continue;
           for (let c = 0; c < line.length; c++)
-            if (line[c]) oc.fillRect(gx + c, BAR_CJK_Y + r, 1, 1);
+            if (line[c]) oc.fillRect(gx + c, BAR_CJK_Y + r - b.pad, 1, 1);
         }
         continue;
       }
@@ -597,6 +599,19 @@ function drawArcadeIcon(id, x, y, on){
     oc.fillStyle = PAL[8];
     const dw = [1, 3, 5, 7, 5, 3, 1];
     for (let r = 0; r < 7; r++) oc.fillRect(x + 21 - ((dw[r] - 1) >> 1), y + 16 + r, dw[r], 1);
+  } else if (id === 'chess'){
+    // 棋盘格: 5x5 小格铺底, 亮木/深木交替
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++){
+      oc.fillStyle = ((r + c) & 1) ? PAL[5] : PAL[7];
+      oc.fillRect(x + 1 + c * 6, y + 1 + r * 6, 6, 6);
+    }
+    // 马: 12x12 点阵
+    const KN = ['............','....####....','...######...','..###..###..','..###..###..','..########..',
+                '.#########..','.####.####..','.######.###.','.##########.','............','............'];
+    for (let r = 0; r < 12; r++) for (let c = 0; c < 12; c++){
+      if (KN[r][c] !== '#') continue;
+      oc.fillStyle = PAL[4]; oc.fillRect(x + 10 + c, y + 9 + r, 1, 1);
+    }
   } else {
     oc.fillStyle = PAL[8]; oc.fillRect(x + 12, y + 4, 8, 8);
     oc.fillStyle = PAL[13];
@@ -652,6 +667,8 @@ const ARCADE = {
   },
 };
 const keysBus = {};
+window.__ARCADE = ARCADE;   // 调试用: 控制台可直接 start/back
+window.addEventListener('error', e => { document.title = 'ERR:' + (e.message || ''); });
 
 addEventListener('keydown', e => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
@@ -751,8 +768,11 @@ function loop(now){
   requestAnimationFrame(loop);
 }
 /* 首帧可能被浏览器吞掉(加载瞬间 rAF 挂起)，兜底重启一次 */
+if (location.hash === '#chess'){ setTimeout(function(){ for (var i = 0; i < ARCADE.list.length; i++) if (ARCADE.list[i].id === 'chess'){ ARCADE.idx = i; ARCADE.start(i); document.title = 'ARCADE · ' + '国际象棋'; } }, 100); }
 kickLoop();
-setTimeout(function(){ if (!loopStarted) kickLoop(); }, 350);
-setTimeout(function(){ if (!loopStarted) kickLoop(); }, 1200);
+setTimeout(function(){ if (!loopStarted) if (location.hash === '#chess'){ setTimeout(function(){ for (var i = 0; i < ARCADE.list.length; i++) if (ARCADE.list[i].id === 'chess'){ ARCADE.idx = i; ARCADE.start(i); document.title = 'ARCADE · ' + '国际象棋'; } }, 100); }
+kickLoop(); }, 350);
+setTimeout(function(){ if (!loopStarted) if (location.hash === '#chess'){ setTimeout(function(){ for (var i = 0; i < ARCADE.list.length; i++) if (ARCADE.list[i].id === 'chess'){ ARCADE.idx = i; ARCADE.start(i); document.title = 'ARCADE · ' + '国际象棋'; } }, 100); }
+kickLoop(); }, 1200);
 
 window.ARCADE = ARCADE;
