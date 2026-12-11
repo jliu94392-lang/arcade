@@ -15,7 +15,14 @@ const PKR = (() => {
   const SB_A = 10, BB_A = 20, START_CHIPS = 1000;
   const HUMAN_TIME = 15, NET_TIME = 30;
   const RANKS = ['', '', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
-  const SUITS = ['S', 'H', 'D', 'C'];            // 花色字母 (点阵字无 ♥♠ 字形)
+  const SUITS = ['S', 'H', 'D', 'C'];            // 花色字母
+  /* 四花色: 颜色 + 矢量徽记形态双区分 (红桃/方块、黑桃/梅花不再撞色) */
+  const SUIT_STYLE = {
+    S: { ink: '#e6eef8', inner: '#1d1d2e', edge: '#3a3a58' },   // 黑桃 白
+    H: { ink: '#ff4d6a', inner: '#8c1030', edge: '#ff2d55' },   // 红桃 红
+    D: { ink: '#ffb03a', inner: '#5e3300', edge: '#ff9f1c' },   // 方块 橙
+    C: { ink: '#45d6a8', inner: '#0c3a30', edge: '#1ea882' },   // 梅花 青
+  };
   const HAND_NAMES = ['HIGH CARD', 'PAIR', 'TWO PAIR', 'TRIPS', 'STRAIGHT', 'FLUSH', 'QUADS', 'FULL HOUSE', 'STRAIGHT FLUSH'];
   const STREETS = ['PREFLOP', 'FLOP', 'TURN', 'RIVER', 'SHOWDOWN'];
   const NAMES_AI = ['YOU', 'CPU 1', 'CPU 2', 'CPU 3'];
@@ -443,6 +450,8 @@ const PKR = (() => {
     street: 0,
     board: [], toAct: -1, over: false, result: null, button: 0,
     off: [false, false, false, false], auto: [false, false, false, false],
+    fold: [false, false, false, false],   // 联机: 由服务器下发, 用来给弃牌者打标
+    prev: 'play',                         // 离开确认前的状态
     reC: 0, lastEvT: 0,
   };
 
@@ -473,7 +482,7 @@ const PKR = (() => {
 
   function resetHandView(){
     U.board = []; U.bet = [0, 0, 0, 0]; U.toAct = -1; U.over = false; U.result = null; U.street = 0;
-    U.auto = [false, false, false, false]; U.lastEvT = performance.now();
+    U.auto = [false, false, false, false]; U.fold = [false, false, false, false]; U.lastEvT = performance.now();
   }
 
   function onMsg(m){
@@ -514,6 +523,7 @@ const PKR = (() => {
         U.lastEvT = performance.now();
         U.bet[m.i] = m.amt; U.potNow = m.pot;
         if (m.chips) U.chips = m.chips.slice();
+        if (m.folded) U.fold = m.folded.slice(0, 4);
         U.toAct = m.toAct;
         if (m.auto){ U.auto[m.i] = true; }
         else U.auto = [false, false, false, false];
@@ -523,6 +533,7 @@ const PKR = (() => {
         U.board = m.board.slice(); U.potNow = m.pot;
         if (typeof m.street === 'number') U.street = m.street;
         if (m.chips) U.chips = m.chips.slice();
+        if (m.folded) U.fold = m.folded.slice(0, 4);
         if (typeof m.toAct === 'number') U.toAct = m.toAct;
         U.bet = [0, 0, 0, 0];
         break;
@@ -608,7 +619,7 @@ const PKR = (() => {
         }
         U.lastEvT = performance.now();
       }
-      else if (k === 'Escape') S.st = 'confirm';
+      else if (k === 'Escape'){ U.prev = 'play'; U.st = 'leave'; U.err = ''; }
       return;
     }
     if (U.st === 'result'){
@@ -617,10 +628,23 @@ const PKR = (() => {
         else U.err = 'WAITING HOST';
         return;
       }
-      if (k === 'l' || k === 'L'){ try { send({ k: 'pl' }); } catch (e) {} closeWs(); U.st = 'menu'; S.st = 'title'; }
-      if (k === 'Escape') S.st = 'confirm';
+      if (k === 'l' || k === 'L'){ leaveRoom(); return; }
+      if (k === 'Escape'){ U.prev = 'result'; U.st = 'leave'; U.err = ''; }
       return;
     }
+    if (U.st === 'leave'){
+      if (k === 'Enter'){ leaveRoom(); return; }
+      if (k === 'Escape'){ U.st = U.prev || 'room'; return; }
+      return;
+    }
+  }
+
+  /* 主动离房: 先告知服务器, 再断连, 避免座位挂到超时 */
+  function leaveRoom(){
+    try { send({ k: 'pl' }); } catch (e) {}
+    setTimeout(closeWs, 60);
+    U.st = 'menu'; U.err = '';
+    S.st = 'title'; S.menuIdx = 0;
   }
 
   /* ============================================================
@@ -764,30 +788,122 @@ const PKR = (() => {
     return w;
   }
 
+  /* 花色像素徽记: 在 N x N 网格上按形状方程逐格采样, 得到硬边像素轮廓,
+     比 7x7 粗糙点阵细腻、又不像矢量那样丢像素味; 外圈压暗一格做描边。 */
+  function triHit(u, v, ax, ay, bx, by, cx, cy){
+    const d1 = (u - bx) * (ay - by) - (ax - bx) * (v - by);
+    const d2 = (u - cx) * (by - cy) - (bx - cx) * (v - cy);
+    const d3 = (u - ax) * (cy - ay) - (cx - ax) * (v - ay);
+    const neg = (d1 < 0) || (d2 < 0) || (d3 < 0), pos = (d1 > 0) || (d2 > 0) || (d3 > 0);
+    return !(neg && pos);
+  }
+  function hitHeart(u, v, w){
+    const r = 0.54 * w, dx = 0.42 * w;
+    const a = (u + dx) * (u + dx) + (v + 0.32) * (v + 0.32) <= r * r;
+    const b = (u - dx) * (u - dx) + (v + 0.32) * (v + 0.32) <= r * r;
+    return a || b || triHit(u, v, -0.96 * w, -0.16, 0.96 * w, -0.16, 0, 1.0);
+  }
+  function suitHit(su, u, v){
+    if (su === 'D') return Math.abs(u) / 0.84 + Math.abs(v) <= 1;
+    if (su === 'H') return hitHeart(u, v, 1);
+    if (su === 'S'){
+      if (triHit(u, v, 0, -1.02, -0.94, 0.18, 0.94, 0.18)) return true;
+      if ((u + 0.44) * (u + 0.44) + (v - 0.02) * (v - 0.02) <= 0.25) return true;
+      if ((u - 0.44) * (u - 0.44) + (v - 0.02) * (v - 0.02) <= 0.25) return true;
+      const t = Math.min(1, Math.max(0, (v - 0.12) / 0.88));
+      const w = 0.22 - 0.08 * t, f = v > 0.84 ? 0.09 : 0;
+      return v > 0.12 && v <= 1.0 && Math.abs(u) <= w + f;
+    }
+    const r = 0.42;
+    if (u * u + (v + 0.50) * (v + 0.50) <= r * r) return true;
+    if ((u + 0.48) * (u + 0.48) + (v - 0.06) * (v - 0.06) <= r * r) return true;
+    if ((u - 0.48) * (u - 0.48) + (v - 0.06) * (v - 0.06) <= r * r) return true;
+    const w = 0.16 - 0.03 * Math.max(0, v - 0.30), f = v > 0.88 ? 0.10 : 0;
+    return v > 0.30 && v <= 1.0 && Math.abs(u) <= w + f;
+  }
+  function suitMask(su, N){
+    const m = [];
+    for (let gy = 0; gy < N; gy++){
+      const row = [];
+      for (let gx = 0; gx < N; gx++)
+        row.push(suitHit(su, (gx + 0.5) / N * 2 - 1, (gy + 0.5) / N * 2 - 1));
+      m.push(row);
+    }
+    return m;
+  }
+  function shade(hex, f){
+    const n = parseInt(hex.slice(1), 16);
+    return 'rgb(' + Math.round(((n >> 16) & 255) * f) + ',' + Math.round(((n >> 8) & 255) * f) + ',' + Math.round((n & 255) * f) + ')';
+  }
+  /* 点数按 5x7 点阵裁掉空白左右列后拼接, "10" 两字符也能塞进花色内部 */
+  function rankBits(rank){
+    const parts = []; let total = 0;
+    for (const ch of rank){
+      const gl = FONT5X7[ch] || [], cols = [];
+      for (let c = 0; c < 5; c++){
+        let any = false;
+        for (let r = 0; r < 7; r++) if (gl[r] & (16 >> c)) any = true;
+        if (any) cols.push(c);
+      }
+      if (!cols.length) cols.push(2);
+      parts.push({ gl, cols }); total += cols.length + 2;
+    }
+    total -= 2;
+    const bits = [];
+    for (let y = 0; y < 7; y++) bits.push(new Array(Math.max(1, total)).fill(false));
+    let ox = 0;
+    parts.forEach(p => {
+      p.cols.forEach((c, ci) => {
+        for (let r = 0; r < 7; r++) if (p.gl[r] & (16 >> c)) bits[r][ox + ci] = true;
+      });
+      ox += p.cols.length + 2;
+    });
+    return { bits, w: Math.max(1, total), h: 7 };
+  }
+  const RANK_DY = { H: 1, S: 1, D: 0, C: 1 };
+  const SPRITE_CACHE = {};
+  function suitSprite(su, rank, big){
+    const N = big ? 23 : 19;
+    const key = su + '|' + rank + '|' + N;
+    if (SPRITE_CACHE[key]) return SPRITE_CACHE[key];
+    const sty = SUIT_STYLE[su] || SUIT_STYLE.S, m = suitMask(su, N);
+    const cv = document.createElement('canvas');
+    cv.width = N; cv.height = N;
+    const g = cv.getContext('2d');
+    const rim = shade(sty.ink, 0.45);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){
+      if (m[y][x]) continue;
+      const near = (x > 0 && m[y][x - 1]) || (x < N - 1 && m[y][x + 1]) ||
+                   (y > 0 && m[y - 1][x]) || (y < N - 1 && m[y + 1][x]);
+      if (near){ g.fillStyle = rim; g.fillRect(x, y, 1, 1); }
+    }
+    g.fillStyle = sty.ink;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (m[y][x]) g.fillRect(x, y, 1, 1);
+    if (rank){
+      const rb = rankBits(rank);
+      const dx = Math.round((N - rb.w) / 2), dy = Math.round((N - rb.h) / 2 + (RANK_DY[su] || 0));
+      g.fillStyle = sty.inner;
+      for (let y = 0; y < rb.h; y++) for (let x = 0; x < rb.w; x++)
+        if (rb.bits[y][x]) g.fillRect(dx + x, dy + y, 1, 1);
+    }
+    SPRITE_CACHE[key] = cv;
+    return cv;
+  }
+
   function drawCard(x, y, face, card, big){
     const w = big ? 30 : 24, h = big ? 42 : 34;
     if (face){
       const c = card >> 2, s = card & 3;
-      const red = s === 1 || s === 2;
+      const su = SUITS[s], sty = SUIT_STYLE[su] || SUIT_STYLE.S;
       oc.fillStyle = PAL[4]; oc.fillRect(x, y, w, h);
-      oc.fillStyle = red ? MAG : '#1a1a2a'; oc.fillRect(x, y, w, 1); oc.fillRect(x, y + h - 1, w, 1); oc.fillRect(x, y, 1, h); oc.fillRect(x + w - 1, y, 1, h);
-      oc.fillStyle = red ? '#8c1030' : '#222238';
+      oc.fillStyle = sty.edge;
+      oc.fillRect(x, y, w, 1); oc.fillRect(x, y + h - 1, w, 1); oc.fillRect(x, y, 1, h); oc.fillRect(x + w - 1, y, 1, h);
+      oc.fillStyle = sty.inner;
       oc.fillRect(x + 2, y + 2, w - 4, h - 4);
-      oc.fillStyle = red ? MAG : '#33334d';
-      const rk = RANKS[c];
-      if (big) drawTextBig(oc, rk, x + 3, y + 5, 2, red ? MAG : '#e6eef8');
-      else {
-        oc.fillStyle = red ? MAG : '#e6eef8';
-        const gl = FONT5X7[rk[0]];
-        const gl2 = FONT5X7[rk[1] || ' '];
-        for (let r = 0; r < 5; r++) for (let c2 = 0; c2 < 5; c2++){
-          if (gl[r] & (16 >> c2)) oc.fillRect(x + 3 + c2, y + 4 + r, 1, 1);
-          if (rk.length === 2 && gl2[r] & (16 >> c2)) oc.fillRect(x + 8 + c2, y + 4 + r, 1, 1);
-        }
-        const gs = FONT5X7[SUITS[s]];
-        for (let r = 0; r < 5; r++) for (let c2 = 0; c2 < 5; c2++)
-          if (gs[r] & (16 >> c2)) oc.fillRect(x + w - 8 + c2, y + h - 13 + r, 1, 1);
-      }
+      // 整张牌 = 一枚像素花色徽记, 中心镂出点数
+      const sp = suitSprite(su, RANKS[c], big);
+      oc.imageSmoothingEnabled = false;
+      oc.drawImage(sp, Math.round(x + w / 2 - sp.width / 2), Math.round(y + h / 2 - sp.height / 2));
     } else {
       oc.fillStyle = '#0e2438'; oc.fillRect(x, y, w, h);
       oc.fillStyle = CYAN; oc.fillRect(x, y, w, 1); oc.fillRect(x, y + h - 1, w, 1); oc.fillRect(x, y, 1, h); oc.fillRect(x + w - 1, y, 1, h);
@@ -899,7 +1015,7 @@ const PKR = (() => {
       const x = p[0], y = p[1];
       const isMe = isNet ? i === U.seat : i === 0;
       const off = isNet && U.off[i];
-      const folded = !isNet && H ? H.players[i].folded : false;
+      const folded = isNet ? !!U.fold[i] : (H ? H.players[i].folded : false);
       const allin = !isNet && H ? H.players[i].allin && H.players[i].bet > 0 : (isNet && bets[i] >= chips[i] && chips[i] === 0);
       // 席位: 深色玻璃板 + 左侧身份色条 + 当前行动者呼吸描边
       oc.fillStyle = 'rgba(3,9,14,.55)'; rrect(x + 2, y + 3, 108, 52, 6); oc.fill();
@@ -913,18 +1029,18 @@ const PKR = (() => {
         oc.strokeStyle = isMe ? '#1e5f7a' : EDGE; oc.lineWidth = 1;
         rrect(x + 0.5, y + 0.5, 107, 51, 6); oc.stroke();
       }
-      const nm = isNet ? ('P' + (i + 1) + (i === U.seat ? '(YOU)' : '')) : NAMES_AI[i];
+      const nm = isNet ? ('P' + (i + 1) + (i === U.seat ? (window.I18N ? I18N.T('(YOU)') : '(YOU)') : '')) : NAMES_AI[i];
       drawText(oc, nm.slice(0, 16), x + 9, y + 7, 1, isMe ? 15 : 2, 'left');
       drawText(oc, String(chips[i] || 0), x + 9, y + 23, 2, chips[i] < SB_A ? 8 : 10, 'left');
-      if (bets[i] > 0) drawText(oc, 'BET ' + bets[i], x + 9, y + 41, 1, 10, 'left');
-      else if (folded) drawText(oc, 'FOLDED', x + 9, y + 41, 1, 8, 'left');
-      else if (allin) drawText(oc, 'ALL IN', x + 9, y + 41, 1, 8, 'left');
-      else if (off) drawText(oc, 'OFFLINE', x + 9, y + 41, 1, 8, 'left');
-      else if (isNet && U.auto[i]) drawText(oc, 'AUTO', x + 9, y + 41, 1, 10, 'left');
-      // 对手牌背 (自己的底牌在下方 HUD, 座位上不重复显示)
-      if (isNet ? i !== U.seat : i !== 0){
-        const cx2 = x + 78, cy2 = y + 8;
-        for (let c2 = 0; c2 < 2; c2++) drawCard(cx2 + c2 * 13, cy2 + c2 * 3, false, 0, false);
+      if (folded) drawText(oc, 'FOLDED', x + 9, y + 38, 1, 8, 'left');
+      else if (bets[i] > 0) drawText(oc, 'BET ' + bets[i], x + 9, y + 38, 1, 10, 'left');
+      else if (allin) drawText(oc, 'ALL IN', x + 9, y + 38, 1, 8, 'left');
+      else if (off) drawText(oc, 'OFFLINE', x + 9, y + 38, 1, 8, 'left');
+      else if (isNet && U.auto[i]) drawText(oc, 'AUTO', x + 9, y + 38, 1, 10, 'left');
+      // 对手牌背 (自己的底牌在下方 HUD, 座位上不重复显示); 已弃牌的人不再露牌背
+      if (!folded && (isNet ? i !== U.seat : i !== 0)){
+        const cx2 = x + 75, cy2 = y + 9;
+        for (let c2 = 0; c2 < 2; c2++) drawCard(cx2 + c2 * 8, cy2 + c2 * 3, false, 0, false);
       }
       // 行动倒计时环
       if (i === toAct && !over){
@@ -937,9 +1053,9 @@ const PKR = (() => {
           frac = i === 0 ? Math.max(0, S.humT / HUMAN_TIME) : 1;
         }
         const barW = Math.max(2, Math.round(100 * frac));
-        oc.fillStyle = 'rgba(255,255,255,.06)'; oc.fillRect(x + 4, y + 46, 100, 3);
+        oc.fillStyle = 'rgba(255,255,255,.06)'; oc.fillRect(x + 4, y + 48, 100, 3);
         oc.fillStyle = frac > 0.3 ? CYAN : MAG;
-        oc.fillRect(x + 4, y + 46, barW, 3);
+        oc.fillRect(x + 4, y + 48, barW, 3);
       }
     }
 
@@ -1033,20 +1149,22 @@ const PKR = (() => {
       return;
     }
     const split = main.winners.length > 1;
-    drawText(oc, split ? 'SPLIT POT' : 'WINNER', 0, ty, 2, 4, 'center'); ty += 22;
+    drawText(oc, split ? 'SPLIT POT' : 'WINNER', 0, ty, 2, 4, 'center'); ty += 24;
     for (const w of main.winners){
       const nm = isNet ? 'P' + (w + 1) + (w === U.seat ? ' (YOU)' : '') : NAMES_AI[w];
       const hand = hands.find(h => h.i === w);
       drawText(oc, nm + '  +' + Math.floor(main.amt / main.winners.length), 0, ty, 2, w === (isNet ? U.seat : 0) ? 10 : 15, 'center');
-      if (hand) drawText(oc, hand.name, 0, ty + 22, 2, 4, 'center');
-      ty += 50;
-      // 赢家底牌
-      if (hand){
-        drawCard(233, ty - 4, true, hand.hole[0], false);
-        drawCard(267, ty - 4, true, hand.hole[1], false);
-        ty += 34;
+      if (hand) drawText(oc, hand.name, 0, ty + 20, 2, 4, 'center');
+      // 赢家底牌: 只有真摊牌才有牌可看, 靠别人弃牌赢的不能亮牌
+      const canShow = hand && hand.hole && hand.hole.length >= 2;
+      if (canShow && ty + 92 <= py + ph - 6){
+        drawCard(232, ty + 40, true, hand.hole[0], true);
+        drawCard(268, ty + 40, true, hand.hole[1], true);
+        ty += 90;
+      } else {
+        ty += 40;
       }
-      if (ty > py + ph - 30) break;
+      if (ty > py + ph - 26) break;
     }
     // 边池
     if (res.pots.length > 1){
@@ -1055,7 +1173,8 @@ const PKR = (() => {
     }
     if (isNet){
       drawText(oc, U.seat === 0 ? 'ENTER = START NEXT HAND' : 'ENTER = WAIT FOR HOST', 0, 372, 2, 15, 'center');
-      drawText(oc, 'L = LEAVE ROOM   ESC = BACK', 0, 394, 1, 2, 'center');
+      drawText(oc, 'ESC = LEAVE ROOM', 0, 394, 1, 2, 'center');
+      if (U.err) drawText(oc, U.err, 0, 334, 2, 8, 'center');
     } else {
       drawText(oc, 'ENTER = NEXT HAND   ESC = MENU', 0, 372, 2, 15, 'center');
       drawText(oc, 'AI: ' + LV_NAME[S.lv], 0, 394, 1, 2, 'center');
@@ -1160,18 +1279,28 @@ const PKR = (() => {
       drawText(oc, 'TYPE 4 DIGITS + ENTER · ESC = BACK', 0, 336, 1, 2, 'center');
     } else if (U.st === 'wait'){
       drawText(oc, 'ROOM ' + (U.code || '....'), 0, 150, 3, 10, 'center');
-      drawText(oc, (U.err === 'DEALING...' ? 'DEALING' : 'CONNECTING') + dots, 0, 220, 2, 11, 'center');
-      drawText(oc, 'ESC = CANCEL', 0, 336, 1, 1, 'center');
+      const dealing = U.err === 'DEALING...';
+      if (U.err && !dealing){
+        /* 被拒/连不上: 明确报错并给退出方式, 不能一直假装在连接 */
+        drawText(oc, U.err, 0, 216, 2, 8, 'center');
+        drawText(oc, 'ESC = BACK', 0, 336, 1, 1, 'center');
+      } else {
+        drawText(oc, (dealing ? 'DEALING' : 'CONNECTING') + dots, 0, 220, 2, 11, 'center');
+        drawText(oc, 'ESC = CANCEL', 0, 336, 1, 1, 'center');
+      }
     } else if (U.st === 'room'){
       drawText(oc, 'ROOM CODE', 0, 110, 2, 4, 'center');
       const sp = (U.code || '....').split('').join(' ');
       drawText(oc, sp, 0, 150, 6, 10, 'center');
       drawText(oc, 'SHARE THE CODE', 0, 216, 1, 2, 'center');
-      drawText(oc, U.roomN + ' / 4 PLAYERS', 0, 240, 2, 15, 'center');
+      drawText(oc, U.roomN + ' / 4 ' + (window.I18N ? I18N.T('PLAYERS') : 'PLAYERS'), 0, 240, 2, 15, 'center');
       if (U.seat === 0 && U.roomN >= 2 && !U.inHand)
         drawText(oc, Math.floor(U.t * 2) % 2 === 0 ? 'PRESS ENTER TO START' : '', 0, 278, 2, 10, 'center');
-      else drawText(oc, 'WAITING FOR MORE PLAYERS' + dots, 0, 278, 1, 2, 'center');
+      else drawText(oc, (window.I18N ? I18N.T('WAITING FOR MORE PLAYERS') : 'WAITING FOR MORE PLAYERS') + dots, 0, 278, 1, 2, 'center');
       drawText(oc, U.seat === 0 ? 'ESC = CANCEL' : 'HOST WILL START · ESC = LEAVE', 0, 336, 1, 1, 'center');
+    } else if (U.st === 'leave'){
+      drawText(oc, 'LEAVE ROOM?', 0, 178, 3, 10, 'center');
+      drawText(oc, 'ENTER = YES   ESC = NO', 0, 240, 2, 4, 'center');
     }
   }
 

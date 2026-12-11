@@ -118,7 +118,7 @@ function advance(H){
     const total = livePot(H);
     w.chips += total;
     H.over = true;
-    H.result = { pots: [{ amt: total, winners: [alive[0]] }], hands: [{ i: alive[0], hole: w.hole, name: 'FOLD WIN' }] };
+    H.result = { pots: [{ amt: total, winners: [alive[0]] }], hands: [{ i: alive[0], hole: [], name: 'FOLD WIN' }] };
     return 'end';
   }
   let allM = true;

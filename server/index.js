@@ -461,6 +461,9 @@ function pkEndHand(room){
   room.inHand = false;
   room.button = (room.button + 1) % 4;
   pkCast(room, { k: 'proom', n: room.seats.filter(Boolean).length, inHand: false });
+  /* 牌局进行中不压缩座位, 否则 hand.players 的索引会和重排后的座位错开;
+     一手结束后再压缩, 这里补一次 */
+  pkCompact(room);
 }
 
 function pkDoAct(room, seat, a, n){
@@ -476,7 +479,7 @@ function pkDoAct(room, seat, a, n){
     }
     if (nx < 0){ pk.runOut(H); pkEndHand(room); return; }
     H.toAct = nx;
-    pkCast(room, { k: 'pa', i: -1, amt: 0, act: '-', pot: pk.livePot(H), toAct: H.toAct, chips: H.players.map(P => P.chips) });
+    pkCast(room, { k: 'pa', i: -1, amt: 0, act: '-', pot: pk.livePot(H), toAct: H.toAct, chips: H.players.map(P => P.chips), folded: H.players.map(P => !!P.folded) });
   }
   if (H.toAct !== seat) return;
   if (H.players[seat].folded || H.players[seat].allin) return;
@@ -486,11 +489,13 @@ function pkDoAct(room, seat, a, n){
     k: 'pa', i: seat, amt: H.players[seat].bet, act: a,
     pot: pk.livePot(H), toAct: H.over ? -1 : H.toAct,
     chips: H.players.map(P => P.chips),
+    folded: H.players.map(P => !!P.folded),
   });
   if (r === 'street' && !H.over){
     pkCast(room, {
       k: 'ps', board: H.board, pot: pk.livePot(H), toAct: H.toAct,
       chips: H.players.map(P => P.chips), street: H.street,
+      folded: H.players.map(P => !!P.folded),
     });
   }
   if (H.over) pkEndHand(room);
@@ -574,7 +579,7 @@ function pkHandle(ws, m){
       }
     }
     pkCast(room, { k: 'pleft', n: room.seats.filter(Boolean).length, inHand: room.inHand });
-    pkCompact(room);
+    if (!room.inHand) pkCompact(room);   // 局中保留空位, 保证 hand.players 索引与座位一致
     if (!room.seats[0] && !room.seats[1] && !room.seats[2] && !room.seats[3]) prooms.delete(room.code);
     return true;
   }
@@ -590,8 +595,9 @@ setInterval(() => {
       const s = room.seats[i];
       if (s && s.off && t - s.offT > PK_OFF_MS){
         room.seats[i] = null;
+        if (room.hand && room.inHand && room.hand.players[i]) room.hand.players[i].folded = true;
         pkCast(room, { k: 'pleft', n: room.seats.filter(Boolean).length, inHand: room.inHand });
-        pkCompact(room);
+        if (!room.inHand) pkCompact(room);
       }
     }
     if (!room.seats.some(Boolean)){ prooms.delete(code); continue; }
