@@ -545,6 +545,7 @@ function drawArcadeMenu(){
     for (let n = Math.ceil(ARCADE.menuY - 3.2); n <= Math.floor(ARCADE.menuY + 3.2); n++){
       const yy = Math.round(DRUM_CY + (n - ARCADE.menuY) * PITCH);
       if (yy < by2 + 6 || yy > by2 + bh2 - 12) continue;
+      if (Math.abs(yy - (DRUM_CY + selDy)) < 34) continue;   // 齿孔不压选框, 否则把边框咬断
       oc.fillStyle = 'rgba(0,0,0,.62)';
       oc.fillRect(bx + bw2 - 6, yy - 3, 4, 6);
       oc.fillStyle = 'rgba(150,184,228,.13)';
@@ -561,10 +562,15 @@ function drawArcadeMenu(){
     oc.fillStyle = 'rgba(0,0,0,.55)';       oc.fillRect(bx, by2 + bh2 - 3, bw2, 2);
     oc.fillStyle = 'rgba(120,152,196,.20)'; oc.fillRect(bx, by2 + bh2 - 1, bw2, 1);
 
-    // 6) 选中窗的棱: 上下亮棱 + 左侧指针, 中间那行被"框"住
-    oc.fillStyle = 'rgba(150,184,228,.34)'; oc.fillRect(bx, winY, bw2, 1);
-    oc.fillStyle = 'rgba(0,0,0,.40)';       oc.fillRect(bx, winY + 1, bw2, 1);
-    oc.fillStyle = 'rgba(0,0,0,.55)';       oc.fillRect(bx, winY + winH - 2, bw2, 2);
+    // 6) 选中窗: 四条边完整闭合(荧光色), 上下各留一条内暗缝, 再叠四角角标 + 左侧读头
+    oc.fillStyle = 'rgba(0,0,0,.45)';
+    oc.fillRect(bx, winY + 1, bw2, 1);
+    oc.fillRect(bx, winY + winH - 2, bw2, 1);
+    oc.fillStyle = settled ? 'rgba(92,224,255,.42)' : 'rgba(150,184,228,.28)';
+    oc.fillRect(bx, winY, bw2, 1);                          // 上边
+    oc.fillRect(bx, winY + winH - 1, bw2, 1);               // 下边
+    oc.fillRect(bx, winY + 1, 1, winH - 2);                 // 左边
+    oc.fillRect(bx + bw2 - 1, winY + 1, 1, winH - 2);       // 右边
     // 四角小角标: 选中窗的"卡位"
     oc.fillStyle = settled ? 'rgba(92,224,255,.85)' : 'rgba(92,224,255,.35)';
     oc.fillRect(bx + 5, winY, 7, 1);            oc.fillRect(bx + 5, winY, 1, 5);
