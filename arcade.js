@@ -244,7 +244,7 @@ function drawTextCJK(ctx, str, x, y, sc, col, align){
 // 选单面板占位: 隧道画到这里会被遮住, 面板才像浮在腔体前面
 const MENU_PANEL = { x: 68, y: 120, w: OX - 136, h: 210 };
 /* 滚筒选单: 行位图 46 高、相邻行 56 间距; 筒心落在面板正中, 半径 104 之外的行算滚到筒背面 */
-const ROW_H = 46, ROW_W = MENU_PANEL.w - 2, PITCH = 64, DRUM_CY = 206, DRUM_R = 124;
+const ROW_H = 46, ROW_W = MENU_PANEL.w - 2, PITCH = 64, DRUM_CY = 225, DRUM_R = 170, FACET = 3;
 let menuClock = 0, menuRowCache = { lang: null, hot: null, cold: null };
 
 /* 每个条目预渲染成两张小图(选中态/常态), 逐帧只做最近邻 drawImage,
@@ -457,7 +457,8 @@ function drawArcadeMenu(){
   const N = rowsHot.length;
   if (N){
     // 别处直接改了 idx(#chess 深链)时, 不做滚动动画, 直接对齐筒位
-    if ((((ARCADE.menuTo % N) + N) % N) !== ARCADE.idx && Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.01){
+    if ((((ARCADE.selRow % N) + N) % N) !== ARCADE.idx && Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.01){
+      ARCADE.selRow = ARCADE.idx;
       ARCADE.menuTo = ARCADE.idx;
       ARCADE.menuY = ARCADE.idx;
     }
@@ -465,12 +466,24 @@ function drawArcadeMenu(){
     const dtt = Math.min(0.05, Math.max(0, ARCADE.t - menuClock));
     menuClock = ARCADE.t;
     if (Math.abs(ARCADE.menuTo - ARCADE.menuY) > 2.5) ARCADE.menuY = ARCADE.menuTo - Math.sign(ARCADE.menuTo - ARCADE.menuY) * 2.5;
-    ARCADE.menuY += (ARCADE.menuTo - ARCADE.menuY) * Math.min(1, dtt * 13);
-    if (Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.0015) ARCADE.menuY = ARCADE.menuTo;
+    // 匀速拨格 + 到点硬停: 像多棱柱贴着地面翻过去, 没有圆弧那种软滑收尾
+    const dv0 = ARCADE.menuTo - ARCADE.menuY, stepRow = 11 * dtt;
+    if (Math.abs(dv0) <= stepRow) ARCADE.menuY = ARCADE.menuTo;
+    else ARCADE.menuY += Math.sign(dv0) * stepRow;
 
-    const winY = DRUM_CY - 29, winH = 58;
     const bx = pX + 7, bw2 = pW - 14, by2 = pY + 3, bh2 = pH - 6;      // 筒腔范围
     const settled = Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.01;
+    // 棱面截面: 竖直方向不是圆弧, 是几条平面拼成的多边形;
+    // 同一棱面上缩放比例恒定(平面), 棱与棱交界处才跳一档 = 滚起来有棱角
+    const hexScale = (d) => {
+      const r = Math.min(1, Math.abs(d) / DRUM_R);
+      const k = Math.min(FACET - 1, Math.floor(r * FACET));
+      return Math.cos(k / FACET * Math.PI / 2);
+    };
+    // 选框跟着"选中那一行"走: 上缘 / 中 / 下缘三个可见格里挪, 推过界滚筒才滚一格
+    const selDy = (ARCADE.selRow - ARCADE.menuY) * PITCH;
+    const winH = Math.max(30, Math.round(58 * hexScale(selDy)));
+    const winY = Math.round(DRUM_CY + selDy - winH / 2);
 
     // 1) 筒腔底色: 上深下深的深槽, 让行像"陷"进去
     let gS = oc.createLinearGradient(0, by2, 0, by2 + bh2);
@@ -496,13 +509,12 @@ function drawArcadeMenu(){
     for (let n = from; n <= to; n++){
       const i = ((n % N) + N) % N;
       const dy = (n - ARCADE.menuY) * PITCH;
-      const a = Math.min(1, Math.abs(dy) / DRUM_R);
-      const sy = Math.cos(a * Math.PI / 2);        // 圆柱侧面: 离中心越远, 竖向压得越扁
-      if (sy < 0.06) continue;
+      const sy = hexScale(dy);                     // 棱面上比例恒定, 跨棱才跳一档
+      if (sy < 0.05) continue;
       const h = Math.max(1, Math.round(ROW_H * sy));
       const y = Math.round(DRUM_CY + dy - h / 2);
-      const hot = Math.abs(dy) < PITCH * 0.42;
-      oc.globalAlpha = hot ? 1 : Math.max(0.16, 1 - a * 0.40);
+      const hot = Math.abs(n - ARCADE.selRow) < 0.5;
+      oc.globalAlpha = 1;
       oc.drawImage((hot ? rowsHot : rowsCold)[i], 0, 0, ROW_W, ROW_H, pX + 1, y, ROW_W, h);
     }
     oc.globalAlpha = 1;
@@ -510,12 +522,17 @@ function drawArcadeMenu(){
 
     // 3) 筒壁受光: 只有竖向的明暗(横轴滚筒的侧面法线只随高度变)
     let gV = oc.createLinearGradient(0, by2, 0, by2 + bh2);
-    gV.addColorStop(0, 'rgba(2,4,8,.78)');
-    gV.addColorStop(0.18, 'rgba(2,4,8,.10)');
+    gV.addColorStop(0, 'rgba(2,4,8,.30)');
+    gV.addColorStop(0.20, 'rgba(2,4,8,0)');
     gV.addColorStop(0.5, 'rgba(120,170,230,.05)');
-    gV.addColorStop(0.82, 'rgba(2,4,8,.10)');
-    gV.addColorStop(1, 'rgba(2,4,8,.78)');
+    gV.addColorStop(0.80, 'rgba(2,4,8,0)');
+    gV.addColorStop(1, 'rgba(2,4,8,.30)');
     oc.fillStyle = gV; oc.fillRect(bx, by2, bw2, bh2);
+
+    // 3.5) 筒腔左右内壁: 2px 受光棱 + 内侧暗缝, 让槽子有"柱面"的厚度
+    oc.fillStyle = 'rgba(150,184,228,.11)';
+    oc.fillRect(bx, by2, 2, bh2); oc.fillRect(bx + bw2 - 2, by2, 2, bh2);
+
 
     // 4) 右侧筒壁齿孔: 跟着滚动一起过, 是"这是条会转的筒"最直接的证据
     for (let n = Math.ceil(ARCADE.menuY - 3.2); n <= Math.floor(ARCADE.menuY + 3.2); n++){
@@ -555,17 +572,17 @@ function drawArcadeMenu(){
     drawText(oc, posStr, bx + bw2 - 40, winY + winH - 14, 1, settled ? 2 : 1, 'left');
 
     // 7) 筒子两端沉进黑里: 上下各一道渐隐, 行不会在面板边上硬切
-    let gT = oc.createLinearGradient(0, pY, 0, pY + 18);
-    gT.addColorStop(0, 'rgba(9,14,21,.9)');
+    let gT = oc.createLinearGradient(0, pY, 0, pY + 12);
+    gT.addColorStop(0, 'rgba(9,14,21,.55)');
     gT.addColorStop(1, 'rgba(9,14,21,0)');
-    oc.fillStyle = gT; oc.fillRect(pX + 1, pY, pW - 2, 18);
-    let gB = oc.createLinearGradient(0, pY + pH - 42, 0, pY + pH);
+    oc.fillStyle = gT; oc.fillRect(pX + 1, pY, pW - 2, 12);
+    let gB = oc.createLinearGradient(0, pY + pH - 12, 0, pY + pH);
     gB.addColorStop(0, 'rgba(9,14,21,0)');
-    gB.addColorStop(1, 'rgba(9,14,21,.97)');
-    oc.fillStyle = gB; oc.fillRect(pX + 1, pY + pH - 42, pW - 2, 42);
+    gB.addColorStop(1, 'rgba(9,14,21,.62)');
+    oc.fillStyle = gB; oc.fillRect(pX + 1, pY + pH - 12, pW - 2, 12);
 
-    // 落定后才闪的箭头, 停在窗口左边
-    if (blink && settled) drawText(oc, '>', 46, DRUM_CY - 10, 3, 10, 'left');
+    // 落定后才闪的箭头, 停在选框左边, 跟着选框上下走
+    if (blink && settled) drawText(oc, '>', 46, Math.round(DRUM_CY + selDy) - 10, 3, 10, 'left');
   }
   drawText(oc, 'UP/DOWN + ENTER', 0, 340, 2, 2, 'center');
   drawText(oc, '1 CREDIT  -  FREE PLAY', 0, 360, 2, 2, 'center');
@@ -762,13 +779,18 @@ const ARCADE = {
   idx: 0,            // 选单选中项
   menuY: 0,          // 滚筒当前位置(以行为单位, 不取模, 可以一直往一个方向滚)
   menuTo: 0,         // 滚筒目标位置
+  selRow: 0,         // 选框落在第几行(不取模); 与 menuTo 的差 -1/0/+1 = 上缘/中/下缘
   t: 0,              // 选单动画时钟
   lang: 'zh',        // 主菜单语言: 'zh' | 'en'
   moveSel(d){
     const N = this.list.length;
     if (!N) return;
-    this.menuTo += d;
-    this.idx = ((this.menuTo % N) + N) % N;
+    this.selRow += d;
+    // 选框先在同屏的三个格子里走, 已经压到上缘/下缘还继续推, 滚筒才跟着滚一格
+    const rel = this.selRow - this.menuTo;
+    if (rel < -1) this.menuTo = this.selRow + 1;
+    else if (rel > 1) this.menuTo = this.selRow - 1;
+    this.idx = ((this.selRow % N) + N) % N;
   },
   setLang(l){
     this.lang = l === 'en' ? 'en' : 'zh';
@@ -882,11 +904,14 @@ cv.addEventListener('click', e => {
     if (!p) return;
     if (p.px < MENU_PANEL.x || p.px > MENU_PANEL.x + MENU_PANEL.w) return;
     if (p.py < MENU_PANEL.y || p.py > MENU_PANEL.y + MENU_PANEL.h) return;
-    const slot = Math.round((p.py - DRUM_CY) / PITCH);     // 0 = 正中那一行
-    if (slot === 0){
-      // 只有点在选中窗那一条里才算"开始", 否则屏幕中间随手一点就进游戏了
-      if (Math.abs(p.py - DRUM_CY) <= 29) ARCADE.start(ARCADE.idx);
-    } else ARCADE.moveSel(slot);
+    const row = Math.round(ARCADE.menuY + (p.py - DRUM_CY) / PITCH);   // 点中的是"第几行"
+    const selY = DRUM_CY + (ARCADE.selRow - ARCADE.menuY) * PITCH;
+    if (row === ARCADE.selRow && Math.abs(p.py - selY) <= 26){         // 点选框里 = 开始
+      ARCADE.start(ARCADE.idx);
+      return;
+    }
+    const d = row - ARCADE.selRow;                                     // 点别的行 = 把选框挪过去
+    if (d) ARCADE.moveSel(Math.max(-3, Math.min(3, d)));
   });
 })();
 
