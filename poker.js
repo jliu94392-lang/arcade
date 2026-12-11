@@ -420,11 +420,13 @@ const PKR = (() => {
   }
 
   function flash(m){ S.msg = m; S.msgT = 2.2; }
+  /* 轮到自己时把光标默认停在"跟注/过牌"而不是"弃牌": 之前按回车就直接弃牌,
+     误触一次就是白送一个底池 */
+  function armDefault(){ if (U.st === 'play' && U.toAct === U.seat && !U.over) S.optIdx = 1; }
   /* 播报里的动作词要先本地化: "CPU 3" 会被 i18n 前缀表换成"电脑 3",
      但 RAISES/CALLS 这些动作词不查表, 之前整行会变成中英混排 */
-  function say(who, title){
-    flash(who + ' ' + (window.I18N ? (I18N.T(title) || title) : title));
-  }
+  function tr(s){ return window.I18N ? (I18N.T(s) || s) : s; }
+  function say(who, title){ flash(who + ' ' + tr(title)); }
 
   function raiseTargets(){
     const H = S.H;
@@ -518,6 +520,7 @@ const PKR = (() => {
           if (h.auto) U.auto = h.auto.slice(0, 4);
           if (h.off) U.off = h.off.slice(0, 4);
           U.dead = false;
+          armDefault();
         } else {
           U.chips = (m.snap.chips || []).slice();
           resetHandView();
@@ -541,15 +544,32 @@ const PKR = (() => {
         if (typeof m.street === 'number') U.street = m.street;
         if (m.auto) U.auto = m.auto.slice(0, 4);
         if (m.folded) U.fold = m.folded.slice(0, 4);
+        armDefault();
         break;
-      case 'pa':
+      case 'pa': {
         U.lastEvT = performance.now();
+        /* 联机之前没有任何行动播报, 桌上只能靠"下注 xx"猜谁做了什么;
+           这里按"动作前的下注额"判断过牌/跟注, 全下单独标记 */
+        const prev = U.bet[m.i] || 0;
+        const who = m.i >= 0 ? ('P' + (m.i + 1) + ' ') : '';
+        if (m.i >= 0 && m.act && m.act !== '-'){
+          const allin = m.act !== 'f' && m.chips && m.chips[m.i] === 0;
+          const verb = m.act === 'f' ? tr('FOLD')
+            : allin ? tr('ALL IN')
+            : m.act === 'r' ? tr('RAISE')
+            : (m.amt > prev ? tr('CALL') : tr('CHECK'));
+          const amt = (m.act === 'r' || (m.act === 'c' && m.amt > prev)) ? (' ' + m.amt) : '';
+          const auto = (m.auto && m.auto[m.i]) ? (tr('AUTO') + ' ') : '';
+          flash(who + auto + verb + amt);
+        }
         U.bet[m.i] = m.amt; U.potNow = m.pot;
         if (m.chips) U.chips = m.chips.slice();
         if (m.folded) U.fold = m.folded.slice(0, 4);
         if (m.auto) U.auto = m.auto.slice(0, 4);
         U.toAct = m.toAct;
+        armDefault();
         break;
+      }
       case 'ps':
         U.lastEvT = performance.now();
         U.board = m.board.slice(); U.potNow = m.pot;
@@ -769,6 +789,7 @@ const PKR = (() => {
       if (H.toAct !== S.lastActor){
         S.lastActor = H.toAct;
         syncTimers();
+        if (H.toAct === 0) S.optIdx = 1;   // 轮到自己默认停在"跟注/过牌", 避免回车误弃
       }
       if (H.toAct === 0){
         S.humT -= dt;
@@ -1110,9 +1131,16 @@ const PKR = (() => {
       }
     }
 
-    // 提示/消息
-    if (S.msgT > 0) drawText(oc, S.msg, 0, 244, 2, 15, 'center');
-    if (isNet && U.err) drawText(oc, U.err, 0, 258, 2, 8, 'center');
+    /* 提示/消息: 单独垫一层深色底衬, 免得压在台面烫印上读不出来;
+       联机的"重连中"原本紧跟这行(244/258), 两者会挤在一起, 所以把状态行再往下挪 12px */
+    if (S.msgT > 0){
+      const tw2 = textW(S.msg, 2) + 14;
+      const bx2 = Math.round((OX - tw2) / 2);
+      oc.fillStyle = 'rgba(2,10,14,.78)'; oc.fillRect(bx2, 240, tw2, 20);
+      oc.strokeStyle = 'rgba(34,224,255,.30)'; oc.lineWidth = 1; oc.strokeRect(bx2 + .5, 240.5, tw2 - 1, 19);
+      drawText(oc, S.msg, 0, 243, 2, 15, 'center');
+    }
+    if (isNet && U.err) drawText(oc, U.err, 0, 268, 2, 8, 'center');
   }
 
   function drawMyCards(big){
@@ -1211,7 +1239,7 @@ const PKR = (() => {
     /* “赢家”是 17 画的复杂字, 14px 位图会把里面的点笔吞掉; 标题用 3 倍档(21px)重画 */
     drawText(oc, split ? 'SPLIT POT' : 'WINNER', 0, ty, 3, 4, 'center'); ty += 26;
     for (const w of main.winners){
-      const nm = isNet ? 'P' + (w + 1) + (w === U.seat ? ' (YOU)' : '') : NAMES_AI[w];
+      const nm = isNet ? 'P' + (w + 1) + (w === U.seat ? ' ' + (window.I18N ? (I18N.T('(YOU)') || '(YOU)') : '(YOU)') : '') : NAMES_AI[w];
       const hand = hands.find(h => h.i === w);
       drawText(oc, nm + '  +' + Math.floor(main.amt / main.winners.length), 0, ty, 2, w === (isNet ? U.seat : 0) ? 10 : 15, 'center');
       if (hand) drawText(oc, hand.name, 0, ty + 20, 2, 4, 'center');
@@ -1226,10 +1254,14 @@ const PKR = (() => {
       }
       if (ty > py + ph - 26) break;
     }
-    // 边池
+    // 边池: 逐层列出, 每层把所有赢家都写上(之前只取第一个, 平分时看不全)
     if (res.pots.length > 1){
       const side = res.pots.slice(0, -1);
-      drawText(oc, 'SIDE POTS: ' + side.map(p => p.amt + ' -> P' + (p.winners[0] + 1)).join(' '), 0, py + ph - 18, 1, 2, 'center');
+      for (let k = 0; k < side.length; k++){
+        const p = side[k];
+        const who = p.winners.map(w => 'P' + (w + 1)).join('/');
+        drawText(oc, 'SIDE POTS: ' + p.amt + ' -> ' + who, 0, py + ph - 18 - (side.length - 1 - k) * 16, 1, 2, 'center');
+      }
     } else {
       /* 单一底池: 补一行总额, 面板下半截不再空着 */
       drawText(oc, 'POOL ' + res.pots.reduce((s, p) => s + p.amt, 0), 0, py + ph - 18, 1, 2, 'center');
