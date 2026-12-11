@@ -244,7 +244,7 @@ function drawTextCJK(ctx, str, x, y, sc, col, align){
 // 选单面板占位: 隧道画到这里会被遮住, 面板才像浮在腔体前面
 const MENU_PANEL = { x: 68, y: 120, w: OX - 136, h: 210 };
 /* 滚筒选单: 行位图 46 高、相邻行 56 间距; 筒心落在面板正中, 半径 104 之外的行算滚到筒背面 */
-const ROW_H = 46, ROW_W = MENU_PANEL.w - 2, PITCH = 64, DRUM_CY = 225, DRUM_R = 170, FACET = 3, ROUND = true;
+const ROW_H = 46, ROW_W = MENU_PANEL.w - 2, PITCH = 64, DRUM_CY = 225, DRUM_R = 170, FACET = 3, ROUND = true, SQUASH = 0;
 let menuClock = 0, menuRowCache = { lang: null, hot: null, cold: null };
 
 /* 每个条目预渲染成两张小图(选中态/常态), 逐帧只做最近邻 drawImage,
@@ -264,7 +264,7 @@ function buildMenuRows(){
       drawArcadeIcon(g.id, 45, 7, !!on, q);
       if (zh){
         drawCJK(zh, 85, 6, 1, on ? 10 : 3, q);
-        drawText(q, g.tag, 87, 32, 2, on ? 3 : 2, 'left');
+        drawText(q, g.tag, 87, 30, 2, on ? 3 : 2, 'left');
       } else {
         drawText(q, g.name, 85, 5, 3, on ? 10 : 3, 'left');
         drawText(q, g.tag, 87, 29, 2, on ? 3 : 2, 'left');
@@ -482,9 +482,10 @@ function drawArcadeMenu(){
     // 截面: ROUND=true 走圆弧(连续压扁), false 走棱面(一格一个固定比例, 跨棱才跳档)
     const hexScale = (d) => {
       const r = Math.min(1, Math.abs(d) / DRUM_R);
-      if (ROUND) return Math.cos(r * Math.PI / 2);
-      const k = Math.min(FACET - 1, Math.floor(r * FACET));
-      return Math.cos(k / FACET * Math.PI / 2);
+      const base = ROUND
+        ? Math.cos(r * Math.PI / 2)
+        : Math.cos(Math.min(FACET - 1, Math.floor(r * FACET)) / FACET * Math.PI / 2);
+      return 1 - SQUASH * (1 - base);   // SQUASH=0: 竖向不缩放, 汉字笔画保持原样
     };
     // 选框跟着"选中那一行"走: 上缘 / 中 / 下缘三个可见格里挪, 推过界滚筒才滚一格
     const selDy = (ARCADE.selRow - ARCADE.menuY) * PITCH;
