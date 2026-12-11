@@ -175,9 +175,10 @@ function cjkBitmap(ch, size){
   _cjkCache.set(key, b);
   return b;
 }
-function drawCJK(str, x, y, sc, col){
+function drawCJK(str, x, y, sc, col, ctx){
+  const g = ctx || oc;
   let cur = x;
-  oc.fillStyle = PAL[col];
+  g.fillStyle = PAL[col];
   for (const ch of String(str)){
     if (ch === ' '){ cur += 8 * sc; continue; }
     const b = cjkBitmap(ch);
@@ -185,7 +186,7 @@ function drawCJK(str, x, y, sc, col){
       const line = b.rows[r];
       if (!line) continue;
       for (let c = 0; c < line.length; c++)
-        if (line[c]) oc.fillRect(cur + c * sc, y + (r - CJK_PAD) * sc, sc, sc);
+        if (line[c]) g.fillRect(cur + c * sc, y + (r - CJK_PAD) * sc, sc, sc);
     }
     cur += b.w * sc;
   }
@@ -242,6 +243,38 @@ function drawTextCJK(ctx, str, x, y, sc, col, align){
 // ---------- 街机游戏选单 ----------
 // 选单面板占位: 隧道画到这里会被遮住, 面板才像浮在腔体前面
 const MENU_PANEL = { x: 68, y: 120, w: OX - 136, h: 210 };
+/* 滚筒选单: 行位图 46 高、相邻行 56 间距; 筒心落在面板正中, 半径 104 之外的行算滚到筒背面 */
+const ROW_H = 46, ROW_W = MENU_PANEL.w - 2, PITCH = 64, DRUM_CY = 206, DRUM_R = 124;
+let menuClock = 0, menuRowCache = { lang: null, hot: null, cold: null };
+
+/* 每个条目预渲染成两张小图(选中态/常态), 逐帧只做最近邻 drawImage,
+   避免每帧按竖向比例缩放重绘文字导致像素糊掉 */
+function buildMenuRows(){
+  if (menuRowCache.lang === ARCADE.lang && menuRowCache.hot && menuRowCache.hot.length) return menuRowCache;
+  const hot = [], cold = [];
+  for (let i = 0; i < ARCADE.list.length; i++){
+    const g = ARCADE.list[i];
+    const zh = ARCADE.lang === 'zh' ? ZH_NAME[g.id] : null;
+    for (const on of [1, 0]){
+      const c2 = document.createElement('canvas');
+      c2.width = ROW_W; c2.height = ROW_H;
+      const q = c2.getContext('2d');
+      q.imageSmoothingEnabled = false;
+      drawText(q, (i + 1 < 10 ? '0' : '') + (i + 1), 15, 13, 2, on ? 3 : 1, 'left');
+      drawArcadeIcon(g.id, 45, 7, !!on, q);
+      if (zh){
+        drawCJK(zh, 85, 6, 1, on ? 10 : 3, q);
+        drawText(q, g.tag, 87, 32, 2, on ? 3 : 2, 'left');
+      } else {
+        drawText(q, g.name, 85, 5, 3, on ? 10 : 3, 'left');
+        drawText(q, g.tag, 87, 29, 2, on ? 3 : 2, 'left');
+      }
+      (on ? hot : cold).push(c2);
+    }
+  }
+  menuRowCache = { lang: ARCADE.lang, hot, cold };
+  return menuRowCache;
+}
 // 主菜单语言切换: 右上角两格胶囊
 const LANG_BTN = { x: 384, y: 82, w: 78, h: 26 };
 const LANG_HALF = 39;
@@ -417,41 +450,122 @@ function drawArcadeMenu(){
   oc.fillStyle = PAL[1]; oc.fillRect(pX + ch, 120, pW - ch * 2, 2);
   oc.fillStyle = PAL[1]; oc.fillRect(pX + ch, 326, pW - ch * 2, 2);
 
-  /* 四款游戏后列表变长: 行距 54→45、起点上移, 否则第 4 项会和底部"上下+回车"提示压在一起 */
-  const y0 = 146, gap = 45;
-  for (let i = 0; i < ARCADE.list.length; i++){
-    const g = ARCADE.list[i], on = ARCADE.idx === i;
-    const y = y0 + i * gap;
-    if (on){
-      const bx = 68, bw = OX - 136, by = y - 4, bh = 46, pad = 8;
-      // 毛玻璃: 取条下方(含外扩边)的画面 → 模糊 → 贴回 → 叠深色半透明
-      mbc.clearRect(0, 0, bw + pad * 2, bh + pad * 2);
-      mbc.drawImage(ocv, bx - pad, by - pad, bw + pad * 2, bh + pad * 2, 0, 0, bw + pad * 2, bh + pad * 2);
-      oc.save();
-      oc.beginPath(); oc.rect(bx, by, bw, bh); oc.clip();
-      oc.filter = 'blur(3px)';
-      oc.drawImage(mbcv, 0, 0, bw + pad * 2, bh + pad * 2, bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
-      oc.filter = 'none';
-      oc.fillStyle = 'rgba(18,26,40,.46)'; oc.fillRect(bx, by, bw, bh);
-      oc.restore();
-      // 玻璃棱: 上沿受光 / 下沿暗缝
-      oc.fillStyle = 'rgba(150,184,228,.26)'; oc.fillRect(bx, by, bw, 1);
-      oc.fillStyle = 'rgba(0,0,0,.55)';       oc.fillRect(bx, by + bh - 1, bw, 1);
-      oc.fillStyle = PAL[14]; oc.fillRect(bx, by, 3, bh);
+  /* ---------------- 滚筒式选单 ----------------
+     选中项钉在面板正中, 上下各露出一行; 按键时整条"筒"滚过去,
+     越靠边垂直压得越扁、越暗, 滚出半径的行直接跳过(相当于滚到筒背面去了)。 */
+  const rowsHot = buildMenuRows().hot, rowsCold = buildMenuRows().cold;
+  const N = rowsHot.length;
+  if (N){
+    // 别处直接改了 idx(#chess 深链)时, 不做滚动动画, 直接对齐筒位
+    if ((((ARCADE.menuTo % N) + N) % N) !== ARCADE.idx && Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.01){
+      ARCADE.menuTo = ARCADE.idx;
+      ARCADE.menuY = ARCADE.idx;
     }
-    // 序号: 放在左侧, 与图标/名称排成一条对齐的引导列
-    drawText(oc, (i + 1 < 10 ? '0' : '') + (i + 1), 84, y + 8, 2, on ? 3 : 1, 'left');
-    // 图标
-    drawArcadeIcon(g.id, 114, y + 2, on);
-    const zh = ARCADE.lang === 'zh' ? ZH_NAME[g.id] : null;
-    if (zh){
-      drawCJK(zh, 154, y + 1, 1, on ? 10 : 2);
-      drawText(oc, g.tag, 156, y + 27, 2, on ? 3 : 2, 'left');
-    } else {
-      drawText(oc, g.name, 154, y, 3, on ? 10 : 2, 'left');
-      drawText(oc, g.tag, 156, y + 24, 2, on ? 3 : 2, 'left');
+    // 缓动: 起步快、接近目标时收得很慢, 像筒子被卡榫吸住; 连按时最多落后 2.5 行, 多了直接跳
+    const dtt = Math.min(0.05, Math.max(0, ARCADE.t - menuClock));
+    menuClock = ARCADE.t;
+    if (Math.abs(ARCADE.menuTo - ARCADE.menuY) > 2.5) ARCADE.menuY = ARCADE.menuTo - Math.sign(ARCADE.menuTo - ARCADE.menuY) * 2.5;
+    ARCADE.menuY += (ARCADE.menuTo - ARCADE.menuY) * Math.min(1, dtt * 13);
+    if (Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.0015) ARCADE.menuY = ARCADE.menuTo;
+
+    const winY = DRUM_CY - 29, winH = 58;
+    const bx = pX + 7, bw2 = pW - 14, by2 = pY + 3, bh2 = pH - 6;      // 筒腔范围
+    const settled = Math.abs(ARCADE.menuTo - ARCADE.menuY) < 0.01;
+
+    // 1) 筒腔底色: 上深下深的深槽, 让行像"陷"进去
+    let gS = oc.createLinearGradient(0, by2, 0, by2 + bh2);
+    gS.addColorStop(0, 'rgba(4,7,12,.96)');
+    gS.addColorStop(0.5, 'rgba(8,13,21,.92)');
+    gS.addColorStop(1, 'rgba(4,7,12,.96)');
+    oc.fillStyle = gS; oc.fillRect(bx, by2, bw2, bh2);
+
+    // 1.5) 选中窗的玻璃底: 必须铺在行下面, 铺在上面会把选中行压灰
+    oc.fillStyle = 'rgba(18,30,48,.52)';
+    oc.fillRect(bx, winY, bw2, winH);
+    let gWb = oc.createLinearGradient(0, winY, 0, winY + winH);
+    gWb.addColorStop(0, 'rgba(140,190,255,.10)');
+    gWb.addColorStop(0.5, 'rgba(140,190,255,0)');
+    gWb.addColorStop(1, 'rgba(0,0,0,.16)');
+    oc.fillStyle = gWb; oc.fillRect(bx, winY, bw2, winH);
+
+    // 2) 行本体: 裁在筒腔里滚
+    oc.save();
+    oc.beginPath(); oc.rect(bx, by2, bw2, bh2); oc.clip();
+    oc.imageSmoothingEnabled = false;              // 缩放只做最近邻, 保住像素的硬边
+    const from = Math.ceil(ARCADE.menuY - DRUM_R / PITCH), to = Math.floor(ARCADE.menuY + DRUM_R / PITCH);
+    for (let n = from; n <= to; n++){
+      const i = ((n % N) + N) % N;
+      const dy = (n - ARCADE.menuY) * PITCH;
+      const a = Math.min(1, Math.abs(dy) / DRUM_R);
+      const sy = Math.cos(a * Math.PI / 2);        // 圆柱侧面: 离中心越远, 竖向压得越扁
+      if (sy < 0.06) continue;
+      const h = Math.max(1, Math.round(ROW_H * sy));
+      const y = Math.round(DRUM_CY + dy - h / 2);
+      const hot = Math.abs(dy) < PITCH * 0.42;
+      oc.globalAlpha = hot ? 1 : Math.max(0.16, 1 - a * 0.40);
+      oc.drawImage((hot ? rowsHot : rowsCold)[i], 0, 0, ROW_W, ROW_H, pX + 1, y, ROW_W, h);
     }
-    if (on && blink) drawText(oc, '>', 46, y + 6, 3, 10, 'left');
+    oc.globalAlpha = 1;
+    oc.restore();
+
+    // 3) 筒壁受光: 只有竖向的明暗(横轴滚筒的侧面法线只随高度变)
+    let gV = oc.createLinearGradient(0, by2, 0, by2 + bh2);
+    gV.addColorStop(0, 'rgba(2,4,8,.78)');
+    gV.addColorStop(0.18, 'rgba(2,4,8,.10)');
+    gV.addColorStop(0.5, 'rgba(120,170,230,.05)');
+    gV.addColorStop(0.82, 'rgba(2,4,8,.10)');
+    gV.addColorStop(1, 'rgba(2,4,8,.78)');
+    oc.fillStyle = gV; oc.fillRect(bx, by2, bw2, bh2);
+
+    // 4) 右侧筒壁齿孔: 跟着滚动一起过, 是"这是条会转的筒"最直接的证据
+    for (let n = Math.ceil(ARCADE.menuY - 3.2); n <= Math.floor(ARCADE.menuY + 3.2); n++){
+      const yy = Math.round(DRUM_CY + (n - ARCADE.menuY) * PITCH);
+      if (yy < by2 + 6 || yy > by2 + bh2 - 12) continue;
+      oc.fillStyle = 'rgba(0,0,0,.62)';
+      oc.fillRect(bx + bw2 - 6, yy - 3, 4, 6);
+      oc.fillStyle = 'rgba(150,184,228,.13)';
+      oc.fillRect(bx + bw2 - 6, yy - 3, 4, 1);
+      oc.fillStyle = 'rgba(0,0,0,.62)';
+      oc.fillRect(bx + 2, yy - 3, 4, 6);
+      oc.fillStyle = 'rgba(150,184,228,.13)';
+      oc.fillRect(bx + 2, yy - 3, 4, 1);
+    }
+
+    // 5) 上下筒口: 2px 亮棱 + 内侧暗缝, 把筒子前后限住
+    oc.fillStyle = 'rgba(120,152,196,.26)'; oc.fillRect(bx, by2, bw2, 1);
+    oc.fillStyle = 'rgba(0,0,0,.55)';       oc.fillRect(bx, by2 + 1, bw2, 2);
+    oc.fillStyle = 'rgba(0,0,0,.55)';       oc.fillRect(bx, by2 + bh2 - 3, bw2, 2);
+    oc.fillStyle = 'rgba(120,152,196,.20)'; oc.fillRect(bx, by2 + bh2 - 1, bw2, 1);
+
+    // 6) 选中窗的棱: 上下亮棱 + 左侧指针, 中间那行被"框"住
+    oc.fillStyle = 'rgba(150,184,228,.34)'; oc.fillRect(bx, winY, bw2, 1);
+    oc.fillStyle = 'rgba(0,0,0,.40)';       oc.fillRect(bx, winY + 1, bw2, 1);
+    oc.fillStyle = 'rgba(0,0,0,.55)';       oc.fillRect(bx, winY + winH - 2, bw2, 2);
+    // 四角小角标: 选中窗的"卡位"
+    oc.fillStyle = settled ? 'rgba(92,224,255,.85)' : 'rgba(92,224,255,.35)';
+    oc.fillRect(bx + 5, winY, 7, 1);            oc.fillRect(bx + 5, winY, 1, 5);
+    oc.fillRect(bx + bw2 - 12, winY, 7, 1);     oc.fillRect(bx + bw2 - 6, winY, 1, 5);
+    oc.fillRect(bx + 5, winY + winH - 1, 7, 1); oc.fillRect(bx + 5, winY + winH - 5, 1, 5);
+    oc.fillRect(bx + bw2 - 12, winY + winH - 1, 7, 1); oc.fillRect(bx + bw2 - 6, winY + winH - 5, 1, 5);
+    // 左侧指针条: 选中项的"读头"
+    oc.fillStyle = PAL[14]; oc.fillRect(bx, winY + 2, 3, winH - 4);
+    oc.fillStyle = 'rgba(92,224,255,.55)'; oc.fillRect(bx + 3, winY + 8, 1, winH - 16);
+    // 右上角位置读数 01/04
+    const posStr = String(ARCADE.idx + 1).padStart(2, '0') + '/' + String(N).padStart(2, '0');
+    drawText(oc, posStr, bx + bw2 - 40, winY + winH - 14, 1, settled ? 2 : 1, 'left');
+
+    // 7) 筒子两端沉进黑里: 上下各一道渐隐, 行不会在面板边上硬切
+    let gT = oc.createLinearGradient(0, pY, 0, pY + 18);
+    gT.addColorStop(0, 'rgba(9,14,21,.9)');
+    gT.addColorStop(1, 'rgba(9,14,21,0)');
+    oc.fillStyle = gT; oc.fillRect(pX + 1, pY, pW - 2, 18);
+    let gB = oc.createLinearGradient(0, pY + pH - 42, 0, pY + pH);
+    gB.addColorStop(0, 'rgba(9,14,21,0)');
+    gB.addColorStop(1, 'rgba(9,14,21,.97)');
+    oc.fillStyle = gB; oc.fillRect(pX + 1, pY + pH - 42, pW - 2, 42);
+
+    // 落定后才闪的箭头, 停在窗口左边
+    if (blink && settled) drawText(oc, '>', 46, DRUM_CY - 10, 3, 10, 'left');
   }
   drawText(oc, 'UP/DOWN + ENTER', 0, 340, 2, 2, 'center');
   drawText(oc, '1 CREDIT  -  FREE PLAY', 0, 360, 2, 2, 'center');
@@ -543,84 +657,85 @@ function langHitTest(px, py){
 }
 
 // 选单里的小图标: 32x32
-function drawArcadeIcon(id, x, y, on){
+function drawArcadeIcon(id, x, y, on, ctx){
+  const g = ctx || oc;
   const c = on ? 1 : 0.45;
-  oc.globalAlpha = c;
+  g.globalAlpha = c;
   if (id === 'tank'){
     // 炮管 + 炮口
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 14, y + 1, 5, 9);
-    oc.fillStyle = PAL[2]; oc.fillRect(x + 15, y + 2, 3, 8);
-    oc.fillStyle = PAL[3]; oc.fillRect(x + 15, y + 2, 1, 7);
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 14, y + 1, 5, 2);
+    g.fillStyle = PAL[0]; g.fillRect(x + 14, y + 1, 5, 9);
+    g.fillStyle = PAL[2]; g.fillRect(x + 15, y + 2, 3, 8);
+    g.fillStyle = PAL[3]; g.fillRect(x + 15, y + 2, 1, 7);
+    g.fillStyle = PAL[0]; g.fillRect(x + 14, y + 1, 5, 2);
     // 两侧履带 + 齿纹
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 1, y + 8, 8, 22); oc.fillRect(x + 23, y + 8, 8, 22);
-    oc.fillStyle = PAL[1]; oc.fillRect(x + 2, y + 9, 6, 20); oc.fillRect(x + 24, y + 9, 6, 20);
-    oc.fillStyle = PAL[2];
-    for (let r = 0; r < 5; r++){ oc.fillRect(x + 2, y + 11 + r * 4, 6, 1); oc.fillRect(x + 24, y + 11 + r * 4, 6, 1); }
+    g.fillStyle = PAL[0]; g.fillRect(x + 1, y + 8, 8, 22); g.fillRect(x + 23, y + 8, 8, 22);
+    g.fillStyle = PAL[1]; g.fillRect(x + 2, y + 9, 6, 20); g.fillRect(x + 24, y + 9, 6, 20);
+    g.fillStyle = PAL[2];
+    for (let r = 0; r < 5; r++){ g.fillRect(x + 2, y + 11 + r * 4, 6, 1); g.fillRect(x + 24, y + 11 + r * 4, 6, 1); }
     // 车体: 深绿块 + 顶部受光 + 底部阴影
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 8, y + 9, 16, 21);
-    oc.fillStyle = PAL[12]; oc.fillRect(x + 9, y + 10, 14, 19);
-    oc.fillStyle = PAL[13]; oc.fillRect(x + 9, y + 10, 14, 3);
-    oc.fillStyle = PAL[1]; oc.fillRect(x + 9, y + 26, 14, 3);
+    g.fillStyle = PAL[0]; g.fillRect(x + 8, y + 9, 16, 21);
+    g.fillStyle = PAL[12]; g.fillRect(x + 9, y + 10, 14, 19);
+    g.fillStyle = PAL[13]; g.fillRect(x + 9, y + 10, 14, 3);
+    g.fillStyle = PAL[1]; g.fillRect(x + 9, y + 26, 14, 3);
     // 炮塔
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 11, y + 11, 10, 10);
-    oc.fillStyle = PAL[13]; oc.fillRect(x + 12, y + 12, 8, 8);
-    oc.fillStyle = PAL[12]; oc.fillRect(x + 12, y + 18, 8, 2);
+    g.fillStyle = PAL[0]; g.fillRect(x + 11, y + 11, 10, 10);
+    g.fillStyle = PAL[13]; g.fillRect(x + 12, y + 12, 8, 8);
+    g.fillStyle = PAL[12]; g.fillRect(x + 12, y + 18, 8, 2);
   } else if (id === 'snake'){
     // 食物
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 3, y + 6, 6, 6);
-    oc.fillStyle = PAL[8]; oc.fillRect(x + 4, y + 7, 4, 4);
+    g.fillStyle = PAL[0]; g.fillRect(x + 3, y + 6, 6, 6);
+    g.fillStyle = PAL[8]; g.fillRect(x + 4, y + 7, 4, 4);
     // 蛇身: 底排三段 + 右侧两段折上来
-    oc.fillStyle = PAL[0];
+    g.fillStyle = PAL[0];
     const seg = [[5, 20], [11, 20], [17, 20], [17, 14], [17, 8]];
-    for (const s of seg) oc.fillRect(x + s[0] - 1, y + s[1] - 1, 7, 7);
-    oc.fillStyle = PAL[12];
-    for (const s of seg) oc.fillRect(x + s[0], y + s[1], 5, 5);
-    oc.fillStyle = PAL[13];
-    for (const s of seg) oc.fillRect(x + s[0], y + s[1], 5, 2);
+    for (const s of seg) g.fillRect(x + s[0] - 1, y + s[1] - 1, 7, 7);
+    g.fillStyle = PAL[12];
+    for (const s of seg) g.fillRect(x + s[0], y + s[1], 5, 5);
+    g.fillStyle = PAL[13];
+    for (const s of seg) g.fillRect(x + s[0], y + s[1], 5, 2);
     // 头: 大一号 + 眼睛
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 16, y + 2, 10, 9);
-    oc.fillStyle = PAL[13]; oc.fillRect(x + 17, y + 3, 8, 7);
-    oc.fillStyle = PAL[13]; oc.fillRect(x + 17, y + 3, 8, 2);
-    oc.fillStyle = PAL[4]; oc.fillRect(x + 19, y + 5, 2, 2); oc.fillRect(x + 22, y + 5, 2, 2);
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 20, y + 5, 1, 1); oc.fillRect(x + 23, y + 5, 1, 1);
-    oc.fillStyle = PAL[8]; oc.fillRect(x + 20, y + 9, 3, 1);   // 舌头
+    g.fillStyle = PAL[0]; g.fillRect(x + 16, y + 2, 10, 9);
+    g.fillStyle = PAL[13]; g.fillRect(x + 17, y + 3, 8, 7);
+    g.fillStyle = PAL[13]; g.fillRect(x + 17, y + 3, 8, 2);
+    g.fillStyle = PAL[4]; g.fillRect(x + 19, y + 5, 2, 2); g.fillRect(x + 22, y + 5, 2, 2);
+    g.fillStyle = PAL[0]; g.fillRect(x + 20, y + 5, 1, 1); g.fillRect(x + 23, y + 5, 1, 1);
+    g.fillStyle = PAL[8]; g.fillRect(x + 20, y + 9, 3, 1);   // 舌头
   } else if (id === 'poker'){
     // 后牌: 黑描边 + 浅灰内衬 + 红背 + 背面斜纹
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 1, y + 3, 16, 22);
-    oc.fillStyle = PAL[3]; oc.fillRect(x + 2, y + 4, 14, 20);
-    oc.fillStyle = PAL[8]; oc.fillRect(x + 3, y + 5, 12, 18);
-    oc.fillStyle = PAL[3];
-    for (let r = 0; r < 3; r++) oc.fillRect(x + 5, y + 8 + r * 5, 8, 2);
+    g.fillStyle = PAL[0]; g.fillRect(x + 1, y + 3, 16, 22);
+    g.fillStyle = PAL[3]; g.fillRect(x + 2, y + 4, 14, 20);
+    g.fillStyle = PAL[8]; g.fillRect(x + 3, y + 5, 12, 18);
+    g.fillStyle = PAL[3];
+    for (let r = 0; r < 3; r++) g.fillRect(x + 5, y + 8 + r * 5, 8, 2);
     // 前牌: 2px 黑边 + 纯白牌面 + 红方块牌点
-    oc.fillStyle = PAL[0]; oc.fillRect(x + 11, y + 6, 21, 26);
-    oc.fillStyle = PAL[4]; oc.fillRect(x + 13, y + 8, 17, 22);
-    oc.fillStyle = PAL[1]; oc.fillRect(x + 13, y + 8, 17, 1);       // 顶部一道浅阴影, 让白面不糊成一片
+    g.fillStyle = PAL[0]; g.fillRect(x + 11, y + 6, 21, 26);
+    g.fillStyle = PAL[4]; g.fillRect(x + 13, y + 8, 17, 22);
+    g.fillStyle = PAL[1]; g.fillRect(x + 13, y + 8, 17, 1);       // 顶部一道浅阴影, 让白面不糊成一片
     // 菱形牌点: 7 行阶梯, 实心
-    oc.fillStyle = PAL[8];
+    g.fillStyle = PAL[8];
     const dw = [1, 3, 5, 7, 5, 3, 1];
-    for (let r = 0; r < 7; r++) oc.fillRect(x + 21 - ((dw[r] - 1) >> 1), y + 16 + r, dw[r], 1);
+    for (let r = 0; r < 7; r++) g.fillRect(x + 21 - ((dw[r] - 1) >> 1), y + 16 + r, dw[r], 1);
   } else if (id === 'chess'){
     // 棋盘格: 5x5 小格铺底, 亮木/深木交替
     for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++){
-      oc.fillStyle = ((r + c) & 1) ? PAL[5] : PAL[7];
-      oc.fillRect(x + 1 + c * 6, y + 1 + r * 6, 6, 6);
+      g.fillStyle = ((r + c) & 1) ? PAL[5] : PAL[7];
+      g.fillRect(x + 1 + c * 6, y + 1 + r * 6, 6, 6);
     }
     // 马: 12x12 点阵
     const KN = ['............','....####....','...######...','..###..###..','..###..###..','..########..',
                 '.#########..','.####.####..','.######.###.','.##########.','............','............'];
     for (let r = 0; r < 12; r++) for (let c = 0; c < 12; c++){
       if (KN[r][c] !== '#') continue;
-      oc.fillStyle = PAL[4]; oc.fillRect(x + 10 + c, y + 9 + r, 1, 1);
+      g.fillStyle = PAL[4]; g.fillRect(x + 10 + c, y + 9 + r, 1, 1);
     }
   } else {
-    oc.fillStyle = PAL[8]; oc.fillRect(x + 12, y + 4, 8, 8);
-    oc.fillStyle = PAL[13];
-    for (let i = 0; i < 4; i++) oc.fillRect(x + 4 + i * 7, y + 18, 6, 6);
-    for (let i = 0; i < 2; i++) oc.fillRect(x + 4 + i * 7, y + 25, 6, 6);
-    oc.fillStyle = PAL[4]; oc.fillRect(x + 16, y + 19, 2, 2);
+    g.fillStyle = PAL[8]; g.fillRect(x + 12, y + 4, 8, 8);
+    g.fillStyle = PAL[13];
+    for (let i = 0; i < 4; i++) g.fillRect(x + 4 + i * 7, y + 18, 6, 6);
+    for (let i = 0; i < 2; i++) g.fillRect(x + 4 + i * 7, y + 25, 6, 6);
+    g.fillStyle = PAL[4]; g.fillRect(x + 16, y + 19, 2, 2);
   }
-  oc.globalAlpha = 1;
+  g.globalAlpha = 1;
 }
 function blit(){
   cx.imageSmoothingEnabled = false;
@@ -645,8 +760,16 @@ const ARCADE = {
   list: [],          // 注册进来的游戏, 顺序即选单顺序
   cur: null,         // 当前运行的游戏
   idx: 0,            // 选单选中项
+  menuY: 0,          // 滚筒当前位置(以行为单位, 不取模, 可以一直往一个方向滚)
+  menuTo: 0,         // 滚筒目标位置
   t: 0,              // 选单动画时钟
   lang: 'zh',        // 主菜单语言: 'zh' | 'en'
+  moveSel(d){
+    const N = this.list.length;
+    if (!N) return;
+    this.menuTo += d;
+    this.idx = ((this.menuTo % N) + N) % N;
+  },
   setLang(l){
     this.lang = l === 'en' ? 'en' : 'zh';
     try { localStorage.setItem('arcade.lang', this.lang); } catch (e) {}
@@ -677,8 +800,8 @@ addEventListener('keydown', e => {
   if (ARCADE.cur){ if (ARCADE.cur.key) ARCADE.cur.key(e); return; }
   const N = ARCADE.list.length;
   if (!N) return;
-  if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') ARCADE.idx = (ARCADE.idx + N - 1) % N;
-  else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') ARCADE.idx = (ARCADE.idx + 1) % N;
+  if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') ARCADE.moveSel(-1);
+  else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') ARCADE.moveSel(1);
   else if (e.key === 'Enter') ARCADE.start(ARCADE.idx);
   else if (e.key === 'l' || e.key === 'L') ARCADE.setLang(ARCADE.lang === 'zh' ? 'en' : 'zh');
 });
@@ -716,6 +839,55 @@ cv.addEventListener('click', e => {
     if (hit) ARCADE.setLang(hit);
   };
   fr.addEventListener('pointerdown', pick, true);
+})();
+
+// 滚筒选单的鼠标/触屏操作: 滚轮拨一格、上下划动拨、点某一行滚到那一行、点中间直接开
+(function(){
+  const fr = document.getElementById('frame');
+  if (!fr) return;
+  const toScreen = e => {
+    const r = fr.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const cx = (e.clientX - r.left) / r.width * 1360;
+    const cy = (e.clientY - r.top) / r.height * 1440;
+    return { px: (cx - 152) / 1060 * OX, py: (cy - 224) / 880 * OY };
+  };
+  let acc = 0, accT = 0;
+  fr.addEventListener('wheel', e => {
+    if (ARCADE.cur) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - accT > 240) acc = 0;
+    accT = now;
+    acc += e.deltaY;
+    if (Math.abs(acc) >= 32){ ARCADE.moveSel(acc > 0 ? 1 : -1); acc = 0; }
+  }, { passive: false });
+
+  let tap = null;
+  fr.addEventListener('pointerdown', e => {
+    if (ARCADE.cur) return;
+    tap = { x: e.clientX, y: e.clientY, t: performance.now() };
+  });
+  fr.addEventListener('pointerup', e => {
+    if (ARCADE.cur || !tap) return;
+    const dx = e.clientX - tap.x, dy = e.clientY - tap.y, held = performance.now() - tap.t;
+    tap = null;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) > 30){        // 划动: 一格格拨过筒子
+      const steps = Math.max(1, Math.min(3, Math.round(Math.abs(dy) / 70)));
+      ARCADE.moveSel((dy > 0 ? 1 : -1) * steps);
+      return;
+    }
+    if (held > 700) return;                                // 长按不当点击
+    const p = toScreen(e);
+    if (!p) return;
+    if (p.px < MENU_PANEL.x || p.px > MENU_PANEL.x + MENU_PANEL.w) return;
+    if (p.py < MENU_PANEL.y || p.py > MENU_PANEL.y + MENU_PANEL.h) return;
+    const slot = Math.round((p.py - DRUM_CY) / PITCH);     // 0 = 正中那一行
+    if (slot === 0){
+      // 只有点在选中窗那一条里才算"开始", 否则屏幕中间随手一点就进游戏了
+      if (Math.abs(p.py - DRUM_CY) <= 29) ARCADE.start(ARCADE.idx);
+    } else ARCADE.moveSel(slot);
+  });
 })();
 
 // 语言偏好: 上次选的记在本地, 下次进来沿用
