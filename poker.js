@@ -122,7 +122,8 @@ const PKR = (() => {
     for (let i = 0; i < n; i++) H.players[i].hole = [deck.pop(), deck.pop()];
     H.deck = deck;
     const sb = n === 2 ? button : (button + 1) % n;
-    const bb = (button + 2) % n;
+    /* 单挑大盲必须是另一个座位, (button+2)%2 会算回按钮自己 */
+    const bb = n === 2 ? (button + 1) % n : (button + 2) % n;
     postBlind(H, sb, SB_A);
     postBlind(H, bb, BB_A);
     H.toMatch = Math.max(H.players[sb].bet, H.players[bb].bet);
@@ -453,6 +454,7 @@ const PKR = (() => {
     fold: [false, false, false, false],   // 联机: 由服务器下发, 用来给弃牌者打标
     prev: 'play',                         // 离开确认前的状态
     reC: 0, lastEvT: 0,
+    host: -1, dead: false,                // host: 当前房主座位(掉线自动移交); dead: 重连次数耗尽
   };
 
   function wsURL(){ return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/'; }
@@ -475,6 +477,10 @@ const PKR = (() => {
       if (U.st === 'play' || U.st === 'result'){
         U.reC++;
         if (U.reC <= 12 && U.token){ U.err = 'RECONNECTING...'; setTimeout(() => { if (U.token && U.st !== 'menu') connect(() => send({ k: 'pre', code: U.code, token: U.token })); }, 2000 + U.reC * 400); }
+        else {
+          /* 重连耗尽: 明确告知断开, 并给出退出口, 不能永远卡在"重连中" */
+          U.dead = true; U.err = 'CONNECTION LOST'; U.toAct = -1; U.over = true;
+        }
       }
     };
     ws.onerror = () => { U.err = 'CONNECTION ERROR'; };
@@ -494,15 +500,24 @@ const PKR = (() => {
         U.st = 'room'; U.code = m.code; U.seat = m.seat; U.token = m.token; U.err = ''; U.roomN = m.n; U.reC = 0;
         break;
       case 'preok':
-        U.st = m.snap.hand ? 'play' : 'room';
+        U.st = m.snap.hand ? (m.snap.hand.over ? 'result' : 'play') : 'room';
         U.seat = m.seat; U.token = m.token; U.err = ''; U.reC = 0;
         if (m.snap.hand){
           const h = m.snap.hand;
           U.n = h.n; U.button = h.button; U.board = h.board.slice(); U.bet = h.bet.slice();
-          U.chips = h.chips.slice(); U.toAct = h.toAct; U.hole = h.hole; U.over = false;
+          U.chips = h.chips.slice(); U.toAct = h.toAct; U.hole = h.hole; U.over = !!h.over;
+          /* 重连必须把整桌镜像一起恢复: 街道/底池/弃牌/托管/掉线, 漏一个就会显示错乱 */
+          if (typeof h.street === 'number') U.street = h.street;
+          if (typeof h.potNow === 'number') U.potNow = h.potNow;
+          if (h.folded) U.fold = h.folded.slice(0, 4);
+          if (h.auto) U.auto = h.auto.slice(0, 4);
+          if (h.off) U.off = h.off.slice(0, 4);
+          U.dead = false;
         } else {
           U.chips = (m.snap.chips || []).slice();
           resetHandView();
+          U.off = [false, false, false, false];
+          U.dead = false;
         }
         break;
       case 'proom':
@@ -513,20 +528,22 @@ const PKR = (() => {
         U.st = 'play';
         U.n = m.n; U.button = m.button; U.hole = m.hole;
         U.chips = m.chips.slice();
-        U.err = '';
+        U.err = ''; U.dead = false;
         resetHandView();
         U.bet = (m.bets || [0, 0, 0, 0]).slice(0, U.n).concat([0, 0, 0, 0].slice((m.bets || [0,0,0,0]).length));
         U.potNow = m.pot;
         U.toAct = m.toAct;
+        if (typeof m.street === 'number') U.street = m.street;
+        if (m.auto) U.auto = m.auto.slice(0, 4);
+        if (m.folded) U.fold = m.folded.slice(0, 4);
         break;
       case 'pa':
         U.lastEvT = performance.now();
         U.bet[m.i] = m.amt; U.potNow = m.pot;
         if (m.chips) U.chips = m.chips.slice();
         if (m.folded) U.fold = m.folded.slice(0, 4);
+        if (m.auto) U.auto = m.auto.slice(0, 4);
         U.toAct = m.toAct;
-        if (m.auto){ U.auto[m.i] = true; }
-        else U.auto = [false, false, false, false];
         break;
       case 'ps':
         U.lastEvT = performance.now();
@@ -534,8 +551,17 @@ const PKR = (() => {
         if (typeof m.street === 'number') U.street = m.street;
         if (m.chips) U.chips = m.chips.slice();
         if (m.folded) U.fold = m.folded.slice(0, 4);
+        if (m.auto) U.auto = m.auto.slice(0, 4);
         if (typeof m.toAct === 'number') U.toAct = m.toAct;
         U.bet = [0, 0, 0, 0];
+        break;
+      case 'pstate':   // 掉线/托管引起的状态变化(不换街道)
+        if (m.folded) U.fold = m.folded.slice(0, 4);
+        if (m.off) U.off = m.off.slice(0, 4);
+        if (m.auto) U.auto = m.auto.slice(0, 4);
+        break;
+      case 'phost':
+        U.host = (typeof m.i === 'number') ? m.i : -1;
         break;
       case 'pseat':
         U.seat = m.seat; U.n = m.n;
@@ -547,9 +573,20 @@ const PKR = (() => {
         U.toAct = -1; U.over = true; U.st = 'result';
         U.auto = [false, false, false, false];
         break;
-      case 'poff': U.off[m.i] = true; break;
-      case 'pon': U.off[m.i] = false; break;
-      case 'pleft': U.roomN = m.n; U.inHand = !!m.inHand; break;
+      case 'poff':
+        U.off[m.i] = true;
+        if (m.off) U.off = m.off.slice(0, 4);
+        break;
+      case 'pon':
+        U.off[m.i] = false;
+        if (m.off) U.off = m.off.slice(0, 4);
+        if (m.folded) U.fold = m.folded.slice(0, 4);
+        break;
+      case 'pleft':
+        U.roomN = m.n; U.inHand = !!m.inHand;
+        if (m.off) U.off = m.off.slice(0, 4);
+        if (m.folded) U.fold = m.folded.slice(0, 4);
+        break;
       case 'perr': U.err = m.msg || 'ERROR'; break;
     }
   }
@@ -597,11 +634,12 @@ const PKR = (() => {
       return;
     }
     if (U.st === 'room'){
-      if (k === 'Enter' && U.seat === 0 && U.roomN >= 2 && !U.inHand){ send({ k: 'ps' }); U.st = 'wait'; U.err = 'DEALING...'; return; }
+      if (k === 'Enter' && (U.host === U.seat || (U.host < 0 && U.seat === 0)) && U.roomN >= 2 && !U.inHand){ send({ k: 'ps' }); U.st = 'wait'; U.err = 'DEALING...'; return; }
       if (k === 'Escape'){ try { send({ k: 'pl' }); } catch (e) {} closeWs(); U.st = 'menu'; S.st = 'title'; }
       return;
     }
     if (U.st === 'play'){
+      if (U.dead){ if (k === 'Escape'){ U.prev = 'play'; U.st = 'leave'; U.err = ''; } return; }
       if (U.over) return;
       if (U.toAct !== U.seat) return;
       const sel = S.optIdx, rz = S.raiseIdx;
@@ -624,7 +662,8 @@ const PKR = (() => {
     }
     if (U.st === 'result'){
       if (k === 'Enter'){
-        if (U.seat === 0){ send({ k: 'ps' }); U.st = 'wait'; U.err = 'DEALING...'; }
+        if (U.dead) return;
+        if (U.host === U.seat || (U.host < 0 && U.seat === 0)){ send({ k: 'ps' }); U.st = 'wait'; U.err = 'DEALING...'; }
         else U.err = 'WAITING HOST';
         return;
       }
@@ -983,12 +1022,11 @@ const PKR = (() => {
     const stName = (window.I18N ? (I18N.T(STREETS[Math.min(street, 3)]) || STREETS[Math.min(street, 3)]) : STREETS[Math.min(street, 3)]);
     drawText(oc, STREETS[Math.min(street, 3)], 522 - textW(stName, 1), 44, 1, isNet ? 15 : 4, 'left');
     if (isNet) drawText(oc, 'ROOM ' + U.code, 120, 44, 1, 15, 'left');
-    // 按钮位
+    // 按钮位: 挂在座位卡左上外沿, 四方位都不会被卡面和辉光盖住
     const bp = POS[viewOf(isNet ? U.button : (H ? H.button : 0))] || POS[0];
     oc.fillStyle = YEL;
-    const bTop = bp[1] < 100;
-    oc.fillRect(bp[0] + 82, bTop ? bp[1] + 40 : bp[1] + 6, 14, 8);
-    drawText(oc, 'D', bp[0] + 85, bTop ? bp[1] + 40 : bp[1] + 6, 1, 0, 'left');
+    oc.fillRect(bp[0] - 18, bp[1] + 40, 12, 10);
+    drawText(oc, 'D', bp[0] - 14, bp[1] + 41, 1, 0, 'left');
 
     // 公共牌: 空位画虚线坑位, 已发牌带投影
     for (let i = 0; i < 5; i++){
@@ -1016,7 +1054,7 @@ const PKR = (() => {
       const isMe = isNet ? i === U.seat : i === 0;
       const off = isNet && U.off[i];
       const folded = isNet ? !!U.fold[i] : (H ? H.players[i].folded : false);
-      const allin = !isNet && H ? H.players[i].allin && H.players[i].bet > 0 : (isNet && bets[i] >= chips[i] && chips[i] === 0);
+      const allin = !isNet && H ? H.players[i].allin && H.players[i].bet > 0 : (isNet && !folded && !off && bets[i] > 0 && chips[i] === 0);
       // 席位: 深色玻璃板 + 左侧身份色条 + 当前行动者呼吸描边
       oc.fillStyle = 'rgba(3,9,14,.55)'; rrect(x + 2, y + 3, 108, 52, 6); oc.fill();
       oc.fillStyle = 'rgba(6,14,20,.92)'; rrect(x, y, 108, 52, 6); oc.fill();
@@ -1030,15 +1068,17 @@ const PKR = (() => {
         rrect(x + 0.5, y + 0.5, 107, 51, 6); oc.stroke();
       }
       const nm = isNet ? ('P' + (i + 1) + (i === U.seat ? (window.I18N ? I18N.T('(YOU)') : '(YOU)') : '')) : NAMES_AI[i];
-      drawText(oc, nm.slice(0, 16), x + 9, y + 7, 1, isMe ? 15 : 2, 'left');
-      drawText(oc, String(chips[i] || 0), x + 9, y + 23, 2, chips[i] < SB_A ? 8 : 10, 'left');
-      if (folded) drawText(oc, 'FOLDED', x + 9, y + 38, 1, 8, 'left');
-      else if (bets[i] > 0) drawText(oc, 'BET ' + bets[i], x + 9, y + 38, 1, 10, 'left');
-      else if (allin) drawText(oc, 'ALL IN', x + 9, y + 38, 1, 8, 'left');
-      else if (off) drawText(oc, 'OFFLINE', x + 9, y + 38, 1, 8, 'left');
-      else if (isNet && U.auto[i]) drawText(oc, 'AUTO', x + 9, y + 38, 1, 10, 'left');
-      // 对手牌背 (自己的底牌在下方 HUD, 座位上不重复显示); 已弃牌的人不再露牌背
-      if (!folded && (isNet ? i !== U.seat : i !== 0)){
+      drawText(oc, nm.slice(0, 16), x + 9, y + 5, 1, isMe ? 15 : 2, 'left');
+      drawText(oc, String(chips[i] || 0), x + 9, y + 16, 2, chips[i] < SB_A ? 8 : 10, 'left');
+      /* 中文状态词是 14px 位图, 行高比 7px 点阵大一倍; 三行排下来必须压紧,
+         否则"托管/已弃牌"会盖住上面的筹码数字 */
+      if (folded) drawText(oc, 'FOLDED', x + 9, y + 35, 1, 8, 'left');
+      else if (off) drawText(oc, 'OFFLINE', x + 9, y + 35, 1, 8, 'left');
+      else if (isNet && U.auto[i]) drawText(oc, 'AUTO', x + 9, y + 35, 1, (Math.floor(S.t * 3) % 2 === 0) ? 10 : 3, 'left');
+      else if (allin) drawText(oc, 'ALL IN', x + 9, y + 35, 1, 8, 'left');
+      else if (bets[i] > 0) drawText(oc, 'BET ' + bets[i], x + 9, y + 35, 1, 10, 'left');
+      // 对手牌背 (自己的底牌在下方 HUD, 座位上不重复显示); 弃牌/掉线的人不再露牌背
+      if (!folded && !off && (isNet ? i !== U.seat : i !== 0)){
         const cx2 = x + 75, cy2 = y + 9;
         for (let c2 = 0; c2 < 2; c2++) drawCard(cx2 + c2 * 8, cy2 + c2 * 3, false, 0, false);
       }
@@ -1085,15 +1125,23 @@ const PKR = (() => {
 
     drawMyCards(true);
     drawText(oc, 'HOLE', 88, 386, 1, 2, 'left');
-    drawText(oc, 'A/D SIZE - UP/DN PICK - ENTER', 340, 380, 1, 1, 'left');
+    /* 中文这份提示比英文长一倍, 左对齐会被画布右边缘切掉半截;
+       先量出译文宽度再右对齐到 524, 任何语言都不会出界 */
+    const hintSrc = 'A/D SIZE - UP/DN PICK - ENTER';
+    const hintTxt = window.I18N ? (I18N.T(hintSrc) || hintSrc) : hintSrc;
+    drawText(oc, hintSrc, Math.max(120, 524 - textW(hintTxt, 1)), 380, 1, 1, 'left');
 
     if (!acting){
+      const W = s => (window.I18N ? (I18N.T(s) || s) : s);
       let m;
       if (isNet){
-        m = U.toAct === -1 ? 'HAND ENDS' : (U.toAct === U.seat ? 'YOUR TURN' : 'WAITING P' + (U.toAct + 1) + '...');
-        if (U.off[U.toAct] !== undefined && U.toAct >= 0 && U.off[U.toAct]) m = 'P' + (U.toAct + 1) + ' AUTO-PLAY';
+        if (U.dead) m = W('CONNECTION LOST');
+        else if (U.toAct === -1) m = W('HAND ENDS');
+        else if (U.toAct === U.seat) m = W('YOUR TURN');
+        else if (U.off[U.toAct]) m = 'P' + (U.toAct + 1) + ' ' + W('AUTO-PLAY');
+        else m = 'P' + (U.toAct + 1) + ' ' + W('THINKING');
       } else {
-        m = !H ? 'DEALING...' : H.over ? 'HAND OVER' : (H.toAct === 0 ? 'YOUR TURN' : NAMES_AI[H.toAct] + ' THINKING');
+        m = !H ? W('DEALING...') : H.over ? W('HAND OVER') : (H.toAct === 0 ? W('YOUR TURN') : NAMES_AI[H.toAct] + ' ' + W('THINKING'));
       }
       drawText(oc, m, 0, 404, 2, 15, 'center');
       return;
@@ -1172,8 +1220,13 @@ const PKR = (() => {
       drawText(oc, 'SIDE POTS: ' + side.map(p => p.amt + ' -> P' + (p.winners[0] + 1)).join(' '), 0, py + ph - 18, 1, 2, 'center');
     }
     if (isNet){
-      drawText(oc, U.seat === 0 ? 'ENTER = START NEXT HAND' : 'ENTER = WAIT FOR HOST', 0, 372, 2, 15, 'center');
-      drawText(oc, 'ESC = LEAVE ROOM', 0, 394, 1, 2, 'center');
+      if (U.dead){
+        drawText(oc, 'CONNECTION LOST', 0, 372, 2, 8, 'center');
+        drawText(oc, 'ESC = LEAVE ROOM', 0, 394, 1, 2, 'center');
+      } else {
+        drawText(oc, (U.host === U.seat || (U.host < 0 && U.seat === 0)) ? 'ENTER = START NEXT HAND' : 'ENTER = WAIT FOR HOST', 0, 372, 2, 15, 'center');
+        drawText(oc, 'ESC = LEAVE ROOM', 0, 394, 1, 2, 'center');
+      }
       if (U.err) drawText(oc, U.err, 0, 334, 2, 8, 'center');
     } else {
       drawText(oc, 'ENTER = NEXT HAND   ESC = MENU', 0, 372, 2, 15, 'center');
@@ -1294,10 +1347,10 @@ const PKR = (() => {
       drawText(oc, sp, 0, 150, 6, 10, 'center');
       drawText(oc, 'SHARE THE CODE', 0, 216, 1, 2, 'center');
       drawText(oc, U.roomN + ' / 4 ' + (window.I18N ? I18N.T('PLAYERS') : 'PLAYERS'), 0, 240, 2, 15, 'center');
-      if (U.seat === 0 && U.roomN >= 2 && !U.inHand)
+      if (U.seat === (U.host >= 0 ? U.host : 0) && U.roomN >= 2 && !U.inHand)
         drawText(oc, Math.floor(U.t * 2) % 2 === 0 ? 'PRESS ENTER TO START' : '', 0, 278, 2, 10, 'center');
       else drawText(oc, (window.I18N ? I18N.T('WAITING FOR MORE PLAYERS') : 'WAITING FOR MORE PLAYERS') + dots, 0, 278, 1, 2, 'center');
-      drawText(oc, U.seat === 0 ? 'ESC = CANCEL' : 'HOST WILL START · ESC = LEAVE', 0, 336, 1, 1, 'center');
+      drawText(oc, U.seat === (U.host >= 0 ? U.host : 0) ? 'ESC = CANCEL' : 'HOST WILL START · ESC = LEAVE', 0, 336, 1, 1, 'center');
     } else if (U.st === 'leave'){
       drawText(oc, 'LEAVE ROOM?', 0, 178, 3, 10, 'center');
       drawText(oc, 'ENTER = YES   ESC = NO', 0, 240, 2, 4, 'center');

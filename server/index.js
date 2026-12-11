@@ -305,12 +305,13 @@ wss.on('connection', (ws) => {
       const i = pkSeatOf(room, ws);
       if (i >= 0){
         room.seats[i].ws = null; room.seats[i].off = true; room.seats[i].offT = now();
-        pkCast(room, { k: 'poff', i });
+        pkCast(room, { k: 'poff', i, off: room.seats.map(s => !!(s && s.off)) });
         if (room.hand && room.inHand && room.hand.players[i] && !room.hand.over){
-          const H = room.hand;
-          if (H.toAct === i){ pkDoAct(room, i, 'f', 0); }
-          else { H.players[i].folded = true; H.pending = Math.max(0, H.pending - 1); }
+          pkForceFold(room, i);
         }
+        /* 掉线即视为弃牌, 把新状态同步出去, 否则客户端只看到"掉线"标签而弃牌标记没跟上 */
+        pkCast(room, { k: 'pstate', folded: (room.hand && room.inHand) ? room.hand.players.map(P => !!P.folded) : [false, false, false, false], off: room.seats.map(s => !!(s && s.off)) });
+        pkSyncHost(room);
       }
     }
     const meta = ws.meta;
@@ -422,13 +423,33 @@ function pkSeatOf(room, ws){
 
 /* 把有人的座位压到 0..n-1，并把新座位号下发 */
 function pkCompact(room){
-  const live = room.seats.filter(Boolean);
+  const map = {}, live = [];
+  room.seats.forEach((s, i) => { if (s){ map[i] = live.length; live.push(s); } });
   room.seats = live.concat([null, null, null, null]).slice(0, 4);
   live.forEach((s, i) => {
     if (s && s.ws) send(s.ws, { k: 'pseat', seat: i, n: live.length });
     if (s) s.ws && (s.ws.meta.pk = { room, seat: i });
   });
+  /* 庄家按钮跟着人走: 否则座位压缩后 D 标识会落到别人头上 */
+  room.btnSeat = (room.btnSeat != null && map[room.btnSeat] !== undefined) ? map[room.btnSeat] : 0;
+  pkSyncHost(room);
   return live.length;
+}
+
+/* 房主 = 第一个在线玩家; 房主掉线后自动移交, 不然其他人只能干等 */
+function pkHost(room){
+  return room.seats.findIndex(s => s && s.ws && s.ws.readyState === 1);
+}
+
+/* 弃牌状态统一从牌局引擎取: 座位上没有 folded 字段, 之前拿 off 当 folded 会把人误标成弃牌 */
+function pkFoldArr(room){
+  if (room.hand && room.inHand) return room.hand.players.map(P => !!P.folded);
+  return [false, false, false, false];
+}
+
+function pkSyncHost(room){
+  const h = pkHost(room);
+  if (room.host !== h){ room.host = h; pkCast(room, { k: 'phost', i: h, n: room.seats.filter(Boolean).length }); }
 }
 
 function pkStartHand(room){
@@ -436,18 +457,22 @@ function pkStartHand(room){
   for (const s of room.seats) if (s && s.chips <= 0) s.chips = pk.START_CHIPS;
   const n = pkCompact(room);
   if (n < 2){ pkCast(room, { k: 'perr', msg: 'NEED 2 PLAYERS' }); return; }
-  room.hand = pk.newHand(n, room.seats.slice(0, n).map(s => s.chips), room.button % n);
+  const btnSeat = (room.btnSeat != null && room.btnSeat < n) ? room.btnSeat : 0;
+  room.hand = pk.newHand(n, room.seats.slice(0, n).map(s => s.chips), btnSeat);
   room.inHand = true;
   room.turnAt = now();
+  for (let i = 0; i < 4; i++) if (room.seats[i]) room.seats[i].auto = false;
   const H = room.hand;
   const chips = H.players.map(P => P.chips);
   const bets = H.players.map(P => P.bet);
+  const autoArr = room.seats.map(s => !!(s && s.auto));
   for (let i = 0; i < n; i++){
     const sl = room.seats[i];
     if (!sl || !sl.ws) continue;
     send(sl.ws, {
-      k: 'phs', n, button: room.button % n, hole: H.players[i].hole,
+      k: 'phs', n, button: btnSeat, hole: H.players[i].hole,
       chips, bets, pot: pk.livePot(H), toAct: H.toAct, seat: i,
+      street: H.street, auto: autoArr, folded: H.players.map(P => !!P.folded),
     });
   }
   pkCast(room, { k: 'proom', n, inHand: true });
@@ -459,14 +484,41 @@ function pkEndHand(room){
   chips.forEach((c, i) => { if (room.seats[i]) room.seats[i].chips = c; });
   pkCast(room, { k: 'pw', chips, pots: H.result.pots, hands: H.result.hands, pot: pk.livePot(H) });
   room.inHand = false;
-  room.button = (room.button + 1) % 4;
+  room.btnSeat = ((room.btnSeat || 0) + 1) % 4;
+  for (let i = 0; i < 4; i++) if (room.seats[i]) room.seats[i].auto = false;
   pkCast(room, { k: 'proom', n: room.seats.filter(Boolean).length, inHand: false });
   /* 牌局进行中不压缩座位, 否则 hand.players 的索引会和重排后的座位错开;
      一手结束后再压缩, 这里补一次 */
   pkCompact(room);
 }
 
-function pkDoAct(room, seat, a, n){
+/* 掉线/离房导致的强制弃牌: 必须走完整的推进逻辑,
+   否则只剩一个人时牌局不会结算, 行动权还会停在已弃牌的座位上卡 30 秒 */
+function pkForceFold(room, seat){
+  const H = room.hand;
+  if (!H || !room.inHand || H.over) return;
+  const P = H.players[seat];
+  if (!P || P.folded) return;
+  P.folded = true;
+  H.pending = Math.max(0, H.pending - 1);
+  const r = pk.advance(H);
+  room.turnAt = now();
+  pkCast(room, {
+    k: 'pa', i: seat, amt: P.bet, act: 'f', pot: pk.livePot(H),
+    toAct: H.over ? -1 : H.toAct, chips: H.players.map(x => x.chips),
+    folded: H.players.map(x => !!x.folded), auto: room.seats.map(s => !!(s && s.auto)),
+  });
+  if (r === 'street' && !H.over){
+    pkCast(room, {
+      k: 'ps', board: H.board, pot: pk.livePot(H), toAct: H.toAct,
+      chips: H.players.map(x => x.chips), street: H.street,
+      folded: H.players.map(x => !!x.folded), auto: room.seats.map(s => !!(s && s.auto)),
+    });
+  }
+  if (H.over) pkEndHand(room);
+}
+
+function pkDoAct(room, seat, a, n, isAuto){
   const H = room.hand;
   if (!H || H.over) return;
   /* 保险：若行动权落在已 all-in / 已弃牌的座位上，顺延到下一个可行动者，避免死锁 */
@@ -479,10 +531,11 @@ function pkDoAct(room, seat, a, n){
     }
     if (nx < 0){ pk.runOut(H); pkEndHand(room); return; }
     H.toAct = nx;
-    pkCast(room, { k: 'pa', i: -1, amt: 0, act: '-', pot: pk.livePot(H), toAct: H.toAct, chips: H.players.map(P => P.chips), folded: H.players.map(P => !!P.folded) });
+    pkCast(room, { k: 'pa', i: -1, amt: 0, act: '-', pot: pk.livePot(H), toAct: H.toAct, chips: H.players.map(P => P.chips), folded: H.players.map(P => !!P.folded), auto: room.seats.map(s => !!(s && s.auto)) });
   }
   if (H.toAct !== seat) return;
   if (H.players[seat].folded || H.players[seat].allin) return;
+  if (room.seats[seat]) room.seats[seat].auto = !!isAuto;
   const r = pk.applyAction(H, seat, a, n);
   room.turnAt = now();
   pkCast(room, {
@@ -490,12 +543,14 @@ function pkDoAct(room, seat, a, n){
     pot: pk.livePot(H), toAct: H.over ? -1 : H.toAct,
     chips: H.players.map(P => P.chips),
     folded: H.players.map(P => !!P.folded),
+    auto: room.seats.map(s => !!(s && s.auto)),
   });
   if (r === 'street' && !H.over){
     pkCast(room, {
       k: 'ps', board: H.board, pot: pk.livePot(H), toAct: H.toAct,
       chips: H.players.map(P => P.chips), street: H.street,
       folded: H.players.map(P => !!P.folded),
+      auto: room.seats.map(s => !!(s && s.auto)),
     });
   }
   if (H.over) pkEndHand(room);
@@ -518,12 +573,19 @@ function pkHandle(ws, m){
       ws.meta.pk = { room, seat: i };
       const H = room.hand;
       const hand = (H && room.inHand) ? {
-        n: H.n, button: H.button, board: H.board.slice(), bet: H.players.map(P => P.bet),
-        chips: H.players.map(P => P.chips), toAct: H.toAct, hole: H.players[i].hole.slice(),
+        n: H.n, button: (room.btnSeat != null ? room.btnSeat : H.button),
+        board: H.board.slice(), bet: H.players.map(P => P.bet),
+        chips: H.players.map(P => P.chips), toAct: H.over ? -1 : H.toAct, hole: H.players[i].hole.slice(),
+        /* 重连要把整桌状态一起恢复, 只给底牌会让街道/底池/弃牌/托管显示错乱 */
+        street: H.street, potNow: pk.livePot(H), over: !!H.over,
+        folded: H.players.map(P => !!P.folded),
+        auto: room.seats.map(s => !!(s && s.auto)),
+        off: room.seats.map(s => !!(s && s.off)),
       } : null;
       send(ws, { k: 'preok', seat: i, token: sl.token, code: room.code, snap: { hand, chips: room.seats.map(s => s ? s.chips : 0) } });
-      pkCast(room, { k: 'pon', i });
+      pkCast(room, { k: 'pon', i, off: room.seats.map(s => !!(s && s.off)), folded: pkFoldArr(room), auto: room.seats.map(s => !!(s && s.auto)) });
       pkCast(room, { k: 'proom', n: room.seats.filter(Boolean).length, inHand: room.inHand });
+      pkSyncHost(room);
       return true;
     }
 
@@ -532,7 +594,7 @@ function pkHandle(ws, m){
       if (!room){ send(ws, { k: 'perr', msg: 'NO SUCH ROOM' }); return true; }
     } else {
       const code = pkCode();
-      room = { code, seats: [null, null, null, null], hand: null, inHand: false, button: 0, turnAt: 0 };
+      room = { code, seats: [null, null, null, null], hand: null, inHand: false, btnSeat: 0, host: -1, turnAt: 0 };
       prooms.set(code, room);
     }
 
@@ -546,6 +608,7 @@ function pkHandle(ws, m){
     if (k === 'pc') send(ws, { k: 'pcc', code: room.code, seat: slot, token });
     else send(ws, { k: 'pjoin', code: room.code, seat: slot, token, n: room.seats.filter(Boolean).length });
     pkCast(room, { k: 'proom', n: room.seats.filter(Boolean).length, inHand: room.inHand });
+    pkSyncHost(room);
     return true;
   }
 
@@ -557,7 +620,8 @@ function pkHandle(ws, m){
   if (seat < 0) return false;
 
   if (k === 'ps'){
-    if (seat !== 0 || room.inHand) return true;
+    /* 房主可能已掉线/离房, 认"当前第一个在线玩家", 不再死认座位 0 */
+    if (seat !== pkHost(room) || room.inHand) return true;
     pkStartHand(room);
     return true;
   }
@@ -571,15 +635,12 @@ function pkHandle(ws, m){
     room.seats[seat] = null;
     ws.meta.pk = null;
     if (room.hand && room.inHand && room.hand.players[seat]){
-      room.hand.players[seat].folded = true;
-      const H = room.hand;
-      if (!H.over){
-        // 剩下的人继续，轮到离开者就推过去
-        if (H.toAct === seat) pkDoAct(room, seat, 'f', 0);
-      }
+      pkForceFold(room, seat);
     }
-    pkCast(room, { k: 'pleft', n: room.seats.filter(Boolean).length, inHand: room.inHand });
+    pkCast(room, { k: 'pleft', n: room.seats.filter(Boolean).length, inHand: room.inHand, folded: pkFoldArr(room), off: room.seats.map(s => !!(s && s.off)) });
     if (!room.inHand) pkCompact(room);   // 局中保留空位, 保证 hand.players 索引与座位一致
+    else pkSyncHost(room);
+    pkCast(room, { k: 'proom', n: room.seats.filter(Boolean).length, inHand: room.inHand });
     if (!room.seats[0] && !room.seats[1] && !room.seats[2] && !room.seats[3]) prooms.delete(room.code);
     return true;
   }
@@ -595,8 +656,8 @@ setInterval(() => {
       const s = room.seats[i];
       if (s && s.off && t - s.offT > PK_OFF_MS){
         room.seats[i] = null;
-        if (room.hand && room.inHand && room.hand.players[i]) room.hand.players[i].folded = true;
-        pkCast(room, { k: 'pleft', n: room.seats.filter(Boolean).length, inHand: room.inHand });
+        pkForceFold(room, i);
+        pkCast(room, { k: 'pleft', n: room.seats.filter(Boolean).length, inHand: room.inHand, off: room.seats.map(x => !!(x && x.off)), folded: pkFoldArr(room) });
         if (!room.inHand) pkCompact(room);
       }
     }
@@ -605,8 +666,9 @@ setInterval(() => {
       const H = room.hand;
       const me = H.toAct;
       const need = H.toMatch - H.players[me].bet;
-      pkDoAct(room, me, need > 0 ? 'f' : 'c', 0);
+      pkDoAct(room, me, need > 0 ? 'f' : 'c', 0, true);
     }
+    pkSyncHost(room);
   }
 }, 1000);
 

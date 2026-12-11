@@ -70,7 +70,9 @@ function newHand(n, chips, button){
   for (let i = 0; i < n; i++) H.players[i].hole = [deck.pop(), deck.pop()];
   H.deck = deck;
   const sb = n === 2 ? button : (button + 1) % n;
-  const bb = (button + 2) % n;
+  /* 单挑时按钮是小盲, 大盲必须是另一个座位; (button+2)%2 会算回按钮自己,
+     导致两人桌把两个盲注都压在庄家身上 */
+  const bb = n === 2 ? (button + 1) % n : (button + 2) % n;
   postBlind(H, sb, SB_A);
   postBlind(H, bb, BB_A);
   H.toMatch = Math.max(H.players[sb].bet, H.players[bb].bet);
