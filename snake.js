@@ -5,6 +5,7 @@
  * ============================================================ */
 (function(){
   const CELL = 20, COLS = 20, ROWS = 20;
+  const STEP_DUR = 0.145;                                  // 每格 145ms, 全局固定
   const AX = 16 + Math.floor((416 - COLS * CELL) / 2);   // 竞技场左上角 (24,24)
   const AY = 16 + Math.floor((416 - ROWS * CELL) / 2);
 
@@ -12,7 +13,7 @@
     active:false, over:false, paused:false,
     snake:[], prev:[], dir:{c:1,r:0}, queue:[],
     food:{c:0,r:0}, grow:0,
-    score:0, hi:0, prevHi:0, step:0, stepDur:0.14, t:0, animT:0, overT:0,
+    score:0, hi:0, prevHi:0, step:0, stepDur:STEP_DUR, t:0, animT:0, overT:0,
     count:0,            // 开局倒数, 大于 0 时蛇不动
     fx:null,            // 吃到果子的扩散圈 {c,r,t}
   };
@@ -51,7 +52,7 @@
     S.grow = 0;
     S.score = 0;
     S.step = 0;
-    S.stepDur = 0.145;
+    S.stepDur = STEP_DUR;          // 恒定节奏: 难度来自蛇变长后的走位, 不靠提速逼手速
     S.t = 0;
     S.over = false;
     S.overT = 0;
@@ -141,7 +142,6 @@
     if (nh.c === S.food.c && nh.r === S.food.r){
       S.grow += 1;
       S.score += 10;
-      S.stepDur = Math.max(0.062, S.stepDur * 0.975);
       S.fx = {c:nh.c, r:nh.r, t:0.34};
       beep(880, 0.06, 'square', 0.10, 1480);
       if (S.score > S.hi){ S.hi = S.score; saveHi(); }
@@ -344,11 +344,13 @@
     drawText(A().oc, 'LEN', X + 2, 172, 2, 2, 'left');
     drawText(A().oc, String(S.snake.length), X + 2, 188, 2, 4, 'left');
 
-    drawText(A().oc, 'SPD', X + 2, 220, 2, 2, 'left');
-    const lv = Math.min(9, Math.max(1, Math.round((0.145 - S.stepDur) / 0.0092) + 1));
-    drawText(A().oc, String(lv), X + 2, 236, 2, 10, 'left');
+    /* 速度固定了, 这里改成显示棋盘占用率: 蛇越长越挤, 越需要提前规划出路 */
+    const pct = Math.min(100, Math.round(S.snake.length / (COLS * ROWS) * 100));
+    drawText(A().oc, 'FILL', X + 2, 220, 2, 2, 'left');
+    drawText(A().oc, pct + '%', X + 2, 236, 2, pct >= 40 ? 9 : 10, 'left');
     for (let i = 0; i < 5; i++){
-      px(X + 2, 258 + i * 6, lv > i * 2 ? 44 : 14, 4, lv > i * 2 ? '#44c844' : '#1e2430');
+      const on = pct >= (i + 1) * 20;
+      px(X + 2, 258 + i * 6, on ? 44 : 14, 4, on ? (i >= 3 ? '#f8a028' : '#44c844') : '#1e2430');
     }
 
     drawText(A().oc, 'ESC', X + 2, 316, 2, 2, 'left');
