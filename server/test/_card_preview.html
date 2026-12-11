@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>牌面预览</title>
+<style>
+  html,body{margin:0;background:#06121a;color:#8fb6c8;font:13px/1.6 Consolas,monospace}
+  #wrap{padding:14px}
+  canvas{image-rendering:pixelated;background:#06121a;display:block}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas><p>花色徽记 + 中心点数镂空（6 倍放大，1px=6px）</p></div>
+<script src="_font_block.js"></script>
+<script>
+const PAL = ['#000','#4a4a4a','#9c9c9c','#d8d8d8','#f8f8f8'];
+const SUITS = ['S','H','D','C'];
+const RANKS = ['','','2','3','4','5','6','7','8','9','10','J','Q','K','A'];
+const SUIT_STYLE = {
+  S: { ink:'#e6eef8', inner:'#1d1d2e', edge:'#3a3a58' },
+  H: { ink:'#ff4d6a', inner:'#8c1030', edge:'#ff2d55' },
+  D: { ink:'#ffb03a', inner:'#5e3300', edge:'#ff9f1c' },
+  C: { ink:'#45d6a8', inner:'#0c3a30', edge:'#1ea882' },
+};
+const SUIT_ICON = {
+  S:[0,8,62,127,62,8,28],
+  H:[54,127,127,62,28,8,0],
+  D:[8,28,62,127,62,28,8],
+  C:[40,62,127,62,28,8,0],
+};
+
+const cv = document.getElementById('cv');
+const Z = 6;                       // 放大倍数
+const CW = 30, CH = 42;            // 大牌世界尺寸
+cv.width = (CW + 4) * 4 * Z;
+cv.height = (CH + 4) * Z;
+const oc = cv.getContext('2d');
+oc.scale(Z, Z);
+
+function drawSuitIcon(x, y, s, sc, col){
+  const g = SUIT_ICON[s];
+  oc.fillStyle = col;
+  for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++)
+    if (g[r] & (64 >> c)) oc.fillRect(x + c * sc, y + r * sc, sc, sc);
+}
+function drawPipRank(ix, iy, isc, rk, cutCol){
+  if (!rk) return;
+  const wide = rk.length === 2;
+  const room = 7 * isc - 4;
+  let ds = 2;
+  while (ds > 1 && (wide ? 11 : 5) * ds > room) ds--;
+  const gw = (wide ? 11 : 5) * ds, gh = 7 * ds;
+  const ox = ix + Math.round((7 * isc - gw) / 2);
+  const oy = iy + Math.round((7 * isc - gh) / 2);
+  oc.fillStyle = cutCol;
+  for (let k = 0; k < rk.length; k++){
+    const gl = FONT5X7[rk[k]] || [];
+    for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++)
+      if (gl[r] & (16 >> c)) oc.fillRect(ox + k * 6 * ds + c * ds, oy + r * ds, ds, ds);
+  }
+}
+function drawCard(x, y, face, card, big){
+  const w = big ? 30 : 24, h = big ? 42 : 34;
+  if (face){
+    const c = card >> 2, s = card & 3;
+    const su = SUITS[s], sty = SUIT_STYLE[su] || SUIT_STYLE.S;
+    oc.fillStyle = PAL[4]; oc.fillRect(x, y, w, h);
+    oc.fillStyle = sty.edge;
+    oc.fillRect(x, y, w, 1); oc.fillRect(x, y + h - 1, w, 1); oc.fillRect(x, y, 1, h); oc.fillRect(x + w - 1, y, 1, h);
+    oc.fillStyle = sty.inner;
+    oc.fillRect(x + 2, y + 2, w - 4, h - 4);
+    const isc = big ? 2 : 2, iw = 7 * isc;
+    const ix = x + Math.round((w - iw) / 2), iy = y + Math.round((h - iw) / 2);
+    drawSuitIcon(ix, iy, su, isc, sty.ink);
+    drawPipRank(ix, iy, isc, RANKS[c], sty.inner);
+  }
+}
+
+// 四种花色 × (A / K / 10) 抽三张展示
+const demo = [[14,1,'A'],[13,2,'K'],[9,0,'5'],[7,3,'7']];
+demo.forEach((d, i) => {
+  drawCard(2 + i * (CW + 4), 2, true, (d[0] << 2) | d[1], true);
+});
+</script>
+</body>
+</html>

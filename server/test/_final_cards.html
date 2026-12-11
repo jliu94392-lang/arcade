@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>牌面终稿</title>
+<style>body{margin:0;background:#0a1220}canvas{display:block}</style></head>
+<body>
+<canvas id="c" width="760" height="470"></canvas>
+<script src="_font_block.js"></script>
+<script>
+const STYLE = {
+  S: { ink: '#e6eef8', inner: '#1d1d2e', edge: '#3a3a58' },
+  H: { ink: '#ff4d6a', inner: '#8c1030', edge: '#ff2d55' },
+  D: { ink: '#ffb03a', inner: '#5e3300', edge: '#ff9f1c' },
+  C: { ink: '#45d6a8', inner: '#0c3a30', edge: '#1ea882' },
+};
+const RANK_DY = { H: 2, S: 1, D: 0, C: 1 };
+function triHit(u,v,ax,ay,bx,by,cx,cy){
+  const d1=(u-bx)*(ay-by)-(ax-bx)*(v-by), d2=(u-cx)*(by-cy)-(bx-cx)*(v-cy), d3=(u-ax)*(cy-ay)-(cx-ax)*(v-ay);
+  const neg=(d1<0)||(d2<0)||(d3<0), pos=(d1>0)||(d2>0)||(d3>0); return !(neg&&pos);
+}
+function hitHeart(u,v,w){
+  const r=0.54*w, dx=0.42*w;
+  return ((u+dx)*(u+dx)+(v+0.32)*(v+0.32)<=r*r) || ((u-dx)*(u-dx)+(v+0.32)*(v+0.32)<=r*r) ||
+         triHit(u,v,-0.96*w,-0.16,0.96*w,-0.16,0,1.0);
+}
+function suitHit(su,u,v){
+  if (su==='D') return Math.abs(u)/0.84+Math.abs(v)<=1;
+  if (su==='H') return hitHeart(u,v,1);
+  if (su==='S'){
+    if (hitHeart(u*1.18,-v*0.98,0.93)) return true;
+    const w=0.15-0.03*Math.max(0,v-0.44), f=v>0.86?0.10:0;
+    return v>0.36&&v<=1.0&&Math.abs(u)<=w+f;
+  }
+  const r=0.42;
+  if (u*u+(v+0.50)*(v+0.50)<=r*r) return true;
+  if ((u+0.48)*(u+0.48)+(v-0.06)*(v-0.06)<=r*r) return true;
+  if ((u-0.48)*(u-0.48)+(v-0.06)*(v-0.06)<=r*r) return true;
+  const w=0.16-0.03*Math.max(0,v-0.30), f=v>0.88?0.10:0;
+  return v>0.30&&v<=1.0&&Math.abs(u)<=w+f;
+}
+function suitMask(su,N){
+  const m=[];
+  for(let gy=0;gy<N;gy++){ const row=[];
+    for(let gx=0;gx<N;gx++) row.push(suitHit(su,(gx+0.5)/N*2-1,(gy+0.5)/N*2-1));
+    m.push(row); }
+  return m;
+}
+function shade(hex,f){
+  const n=parseInt(hex.slice(1),16);
+  return 'rgb('+Math.round(((n>>16)&255)*f)+','+Math.round(((n>>8)&255)*f)+','+Math.round((n&255)*f)+')';
+}
+function rankBits(rank){
+  const parts=[]; let total=0;
+  for(const ch of rank){
+    const gl=FONT5X7[ch]||[], cols=[];
+    for(let c=0;c<5;c++){ let any=false; for(let r=0;r<7;r++) if(gl[r]&(16>>c)) any=true; if(any) cols.push(c); }
+    if(!cols.length) cols.push(2);
+    parts.push({gl,cols}); total+=cols.length+2;
+  }
+  total-=2;
+  const w=Math.max(1,total), bits=[];
+  for(let y=0;y<7;y++) bits.push(new Array(w).fill(false));
+  let ox=0;
+  parts.forEach(p=>{ p.cols.forEach((c,ci)=>{ for(let r=0;r<7;r++) if(p.gl[r]&(16>>c)) bits[r][ox+ci]=true; }); ox+=p.cols.length+2; });
+  return {bits,w,h:7};
+}
+const CACHE={};
+function suitSprite(su,rank,bigen){
+  const N=bigen?23:17, key=su+'|'+rank+'|'+N;
+  if(CACHE[key]) return CACHE[key];
+  const sty=STYLE[su], m=suitMask(su,N);
+  const cv=document.createElement('canvas'); cv.width=N; cv.height=N;
+  const g=cv.getContext('2d'), rim=shade(sty.ink,0.45);
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    if(m[y][x])continue;
+    const near=(x>0&&m[y][x-1])||(x<N-1&&m[y][x+1])||(y>0&&m[y-1][x])||(y<N-1&&m[y+1][x]);
+    if(near){ g.fillStyle=rim; g.fillRect(x,y,1,1); }
+  }
+  g.fillStyle=sty.ink;
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++) if(m[y][x]) g.fillRect(x,y,1,1);
+  const rb=rankBits(rank);
+  const dx=Math.round((N-rb.w)/2), dy=Math.round((N-rb.h)/2+(RANK_DY[su]||0));
+  g.fillStyle=sty.inner;
+  for(let y=0;y<rb.h;y++)for(let x=0;x<rb.w;x++) if(rb.bits[y][x]) g.fillRect(dx+x,dy+y,1,1);
+  CACHE[key]=cv; return cv;
+}
+function card(ctx,x,y,su,rank,big,Z){
+  const w=big?30:24,h=big?42:34, sty=STYLE[su], N=big?23:17;
+  ctx.fillStyle='#0f1c2e'; ctx.fillRect(x*Z,y*Z,w*Z,h*Z);
+  ctx.fillStyle=sty.edge;
+  ctx.fillRect(x*Z,y*Z,w*Z,Z); ctx.fillRect(x*Z,(y+h-1)*Z,w*Z,Z);
+  ctx.fillRect(x*Z,y*Z,Z,h*Z); ctx.fillRect((x+w-1)*Z,y*Z,Z,h*Z);
+  ctx.fillStyle=sty.inner; ctx.fillRect((x+2)*Z,(y+2)*Z,(w-4)*Z,(h-4)*Z);
+  ctx.imageSmoothingEnabled=false;
+  const sp=suitSprite(su,rank,big);
+  ctx.drawImage(sp,Math.round(x+w/2-N/2)*Z,Math.round(y+h/2-N/2)*Z,N*Z,N*Z);
+}
+const ctx=document.getElementById('c').getContext('2d');
+ctx.fillStyle='#0a1220'; ctx.fillRect(0,0,760,470);
+const SET=[['H','A'],['D','K'],['S','9'],['C','7'],['S','10'],['H','10']];
+[['大牌 30x42 (结算/牌桌)',34,true,4],['小牌 24x34 (对手手牌)',246,false,5]].forEach(r=>{
+  SET.forEach((c,i)=>card(ctx, 26+i*(r[3]*34), r[1], c[0], c[1], r[2], r[3]));
+});
+</script>
+</body></html>

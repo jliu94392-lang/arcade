@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>牌面预览 v2</title>
+<style>
+  html,body{margin:0;background:#06121a;color:#8fb6c8;font:13px/1.6 Consolas,monospace}
+  #wrap{padding:14px}
+  canvas{image-rendering:pixelated;background:#06121a;display:block}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas><p>矢量花色徽记 + 中心点数镂空（8 倍放大）</p></div>
+<script src="_font_block.js"></script>
+<script>
+const PAL = ['#000','#4a4a4a','#9c9c9c','#d8d8d8','#f8f8f8'];
+const SUITS = ['S','H','D','C'];
+const RANKS = ['','','2','3','4','5','6','7','8','9','10','J','Q','K','A'];
+const STY = {
+  S:{ ink:'#e6eef8', inner:'#1d1d2e', edge:'#3a3a58' },
+  H:{ ink:'#ff4d6a', inner:'#8c1030', edge:'#ff2d55' },
+  D:{ ink:'#ffb03a', inner:'#5e3300', edge:'#ff9f1c' },
+  C:{ ink:'#45d6a8', inner:'#0c3a30', edge:'#1ea882' },
+};
+
+function suitPath(ctx, cx, cy, r, s){
+  ctx.beginPath();
+  if (s === 'D'){
+    ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r * 0.74, cy);
+    ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r * 0.74, cy);
+    ctx.closePath(); ctx.fill(); return;
+  }
+  if (s === 'H'){
+    ctx.moveTo(cx, cy + r * 0.82);
+    ctx.bezierCurveTo(cx - r * 1.18, cy + r * 0.02, cx - r * 0.62, cy - r * 0.95, cx, cy - r * 0.34);
+    ctx.bezierCurveTo(cx + r * 0.62, cy - r * 0.95, cx + r * 1.18, cy + r * 0.02, cx, cy + r * 0.82);
+    ctx.fill(); return;
+  }
+  if (s === 'S'){
+    ctx.moveTo(cx, cy - r * 0.92);
+    ctx.bezierCurveTo(cx + r * 1.1, cy + r * 0.06, cx + r * 0.5, cy + r * 0.8, cx, cy + r * 0.24);
+    ctx.bezierCurveTo(cx - r * 0.5, cy + r * 0.8, cx - r * 1.1, cy + r * 0.06, cx, cy - r * 0.92);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.30, cy + r * 0.95); ctx.lineTo(cx + r * 0.30, cy + r * 0.95);
+    ctx.lineTo(cx + r * 0.14, cy + r * 0.30); ctx.lineTo(cx - r * 0.14, cy + r * 0.30);
+    ctx.closePath(); ctx.fill(); return;
+  }
+  // C
+  const rr = r * 0.44;
+  ctx.arc(cx, cy - r * 0.46, rr, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx - r * 0.44, cy + r * 0.12, rr, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + r * 0.44, cy + r * 0.12, rr, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.28, cy + r * 0.95); ctx.lineTo(cx + r * 0.28, cy + r * 0.95);
+  ctx.lineTo(cx + r * 0.12, cy + r * 0.20); ctx.lineTo(cx - r * 0.12, cy + r * 0.20);
+  ctx.closePath(); ctx.fill();
+}
+
+function drawPin(x, y, rk, cutCol){
+  if (!rk) return;
+  const wide = rk.length === 2;
+  const ds = 1;
+  const gw = (wide ? 11 : 5) * ds, gh = 7 * ds;
+  const ox = x - Math.round(gw / 2), oy = y - Math.round(gh / 2);
+  oc.fillStyle = cutCol;
+  for (let k = 0; k < rk.length; k++){
+    const gl = FONT5X7[rk[k]] || [];
+    for (let rr = 0; rr < 7; rr++) for (let c = 0; c < 5; c++)
+      if (gl[rr] & (16 >> c)) oc.fillRect(ox + k * 6 * ds + c * ds, oy + rr * ds, ds, ds);
+  }
+}
+
+function drawCard(x, y, card){
+  const w = 30, h = 42;
+  const c = card >> 2, s = card & 3;
+  const su = SUITS[s], st = STY[su];
+  oc.fillStyle = PAL[4]; oc.fillRect(x, y, w, h);
+  oc.fillStyle = st.edge;
+  oc.fillRect(x, y, w, 1); oc.fillRect(x, y + h - 1, w, 1); oc.fillRect(x, y, 1, h); oc.fillRect(x + w - 1, y, 1, h);
+  oc.fillStyle = st.inner; oc.fillRect(x + 2, y + 2, w - 4, h - 4);
+  const cx = x + w / 2, cy = y + h / 2;
+  oc.fillStyle = st.ink;
+  suitPath(oc, cx, cy, 11.5, su);
+  drawPin(cx, cy, RANKS[c], st.inner);
+}
+
+const cv = document.getElementById('cv'), Z = 8;
+cv.width = 4 * 40 * Z; cv.height = 50 * Z;
+const oc = cv.getContext('2d');
+oc.scale(Z, Z);
+
+[[14,1],[13,2],[9,0],[7,3]].forEach((d, i) => drawCard(4 + i * 40, 4, (d[0] << 2) | d[1]));
+</script>
+</body>
+</html>

@@ -1197,7 +1197,8 @@ const PKR = (() => {
       return;
     }
     const split = main.winners.length > 1;
-    drawText(oc, split ? 'SPLIT POT' : 'WINNER', 0, ty, 2, 4, 'center'); ty += 24;
+    /* “赢家”是 17 画的复杂字, 14px 位图会把里面的点笔吞掉; 标题用 3 倍档(21px)重画 */
+    drawText(oc, split ? 'SPLIT POT' : 'WINNER', 0, ty, 3, 4, 'center'); ty += 26;
     for (const w of main.winners){
       const nm = isNet ? 'P' + (w + 1) + (w === U.seat ? ' (YOU)' : '') : NAMES_AI[w];
       const hand = hands.find(h => h.i === w);
